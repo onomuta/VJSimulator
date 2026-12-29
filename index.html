@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>黄白赤 - VJシミュレーター 配線の試作</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:"Helvetica Neue",Arial,"Hiragino Kaku Gothic ProN",sans-serif}
+  canvas{display:block;touch-action:none}
+  #bar{position:fixed;left:12px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap}
+  button{font:700 13px inherit;padding:9px 13px;border:1px solid #666;background:#1c1c20;color:#ddd;border-radius:4px;cursor:pointer}
+  button.on{background:#f2c500;border-color:#f2c500;color:#111}
+  #help{position:fixed;left:12px;top:12px;color:#fff;font-size:12px;background:#0008;padding:6px 10px;border-radius:4px}
+  #status{position:fixed;left:12px;top:48px;color:#ddd;font-size:12px;line-height:1.7;background:#000a;padding:6px 10px;border-radius:4px;pointer-events:none}
+  #status .ok{color:#7dff9d}
+  #tip,#toast{position:fixed;display:none;pointer-events:none;color:#111;background:#fff;font-size:12px;font-weight:700;padding:5px 9px;border-radius:4px;box-shadow:0 2px 8px #0006}
+  #toast{left:50%;bottom:120px;transform:translateX(-50%);background:#f2c500;font-size:14px}
+  #case{position:fixed;right:12px;top:48px;max-height:calc(100% - 120px);overflow:auto;width:230px;color:#ddd;background:#141418ee;border:1px solid #555;border-radius:6px;padding:10px 12px}
+  #case[hidden]{display:none}
+  #case header{display:flex;justify-content:space-between;align-items:center}
+  #case h2{font-size:13px;margin:0}
+  #case ul{list-style:none;margin:8px 0 0;padding:0}
+  #case li{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:3px 0;color:#888}
+  #case li.in{color:#fff}
+  #case li button{padding:5px 10px;font-size:12px;min-width:60px}
+  #case li.in button{background:#f2c500;border-color:#f2c500;color:#111}
+</style>
+</head>
+<body>
+<div id="help">プラグをドラッグして端子に挿す ／ 何もない所をドラッグで視点を回す ／ W・S（↑↓）でズーム ／ A・D（←→）で左右に移動 ／ スペースで表と裏 ／ つまみは上下にドラッグ</div>
+<div id="status"></div>
+<div id="tip"></div>
+<div id="toast"></div>
+<aside id="case" hidden><header><h2></h2><button aria-label="閉じる">✕</button></header><ul></ul></aside>
+<div id="bar">
+  <button data-view="mixer">表</button><button data-view="back">裏（配線）</button>
+  <button data-load="in">搬入から始める</button><button data-mode="place">配置を変える</button><button data-place="reset">元の配置</button>
+  <button data-wire="clear">全部抜く</button><button data-wire="example">お手本の配線</button>
+  <button data-light="day">設営（明るい）</button><button data-light="night">本番（暗い）</button>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

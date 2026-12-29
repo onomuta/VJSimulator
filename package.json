@@ -1,0 +1,22 @@
+{
+  "name": "vjsimulator",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite",
+    "build": "vite build",
+    "model": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P blender/build_v4.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P blender/build_dvd.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P blender/build_monitor.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P blender/build_pc.py"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  }
+}
