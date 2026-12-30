@@ -155,7 +155,7 @@ export const DISCS = [
   } },
 ];
 
-export const DECKS = ['dvd1', 'dvd2'];
+export const DECKS = ['dvd1', 'dvd2', 'dvj1', 'dvj2'];
 export const POCKETS = Array.from({ length: 20 }, (_, i) => `case${i}`); // バインダーのポケット
 
 /** ディスクid → 置き場所。最初は2枚がプレーヤーに入っていて、残りはケースの中 */

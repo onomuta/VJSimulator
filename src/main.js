@@ -15,6 +15,13 @@ import { woodTexture, floorTexture, wallTexture, brushedTexture, grainTexture, c
 import { addWear } from './wear.js';
 import * as kpx from './entrancer.js';
 import * as doc from './document-camera.js';
+import { thumbnail } from './thumbnails.js';
+import { EXAMPLES } from './examples.js';
+import { heineken, redbull, oolongHigh, gaffaTape, HOLE } from './props.js';
+import * as p10x from './p10.js';
+import * as dvjx from './dvj.js';
+import { buildP10, SIZE as P10_SIZE } from './p10-model.js';
+import { buildDvj, SIZE as DVJ_SIZE, JOG, SLIDER } from './dvj-model.js';
 import { buildDocumentCamera, SURFACE as OC_SURFACE } from './document-camera-model.js';
 import { buildEntrancer, SIZE as KP_SIZE } from './entrancer-model.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -25,6 +32,8 @@ import { createSoft, act, update as updateSoft, renderOutput, drawScreen, hitAt,
 import { converting, consoleReady, canPlug, peer, isPowered, source } from './signal.js';
 import { createMixer, toggleEffect, pressWipe, tap as tapTempo, beatAt, WIPES, EFFECTS } from './mixer.js';
 
+// 指で触る端末（iPhoneなど）。つかむ範囲を広げ、キーのかわりのボタンを出す
+const touchy = matchMedia('(pointer: coarse)').matches;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
@@ -48,8 +57,8 @@ const W = 320, H = 240;
 const makeCanvas = () => Object.assign(document.createElement('canvas'), { width: W, height: H });
 const videoTex = (cv) => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t; };
 const dvdCv = [makeCanvas(), makeCanvas()];
-const deckState = ['play', 'play']; // open / loading / nodisc / play / pause / stop
-const frozen = [0, 0], closedAt = [0, 0];
+const deckState = ['play', 'play', 'play', 'play']; // open / loading / nodisc / play / pause / stop。3・4つ目は DVJ-1000
+const frozen = [0, 0], closedAt = [0, 0, 0, 0];
 const shelf = createShelf();
 const LOADING = 2.2; // 蓋を閉めてから映るまでの秒数
 const program = makeCanvas(), preview = makeCanvas();
@@ -65,7 +74,12 @@ let thumbsAt = -1;
 let night = false, now = 0, mixerSwitch = true, kpSwitch = true;
 const kp = kpx.createEntrancer(), kpVideo = kpx.createVideo(kp, makeCanvas);
 const ocStage = doc.createStage(), ocCv = makeCanvas();
-const powered = (device) => isPowered(cables, ports, device) && (device !== 'mixer' || mixerSwitch) && (device !== 'kp' || kpSwitch);
+const p10 = p10x.createP10(), p10Cv = makeCanvas();
+// DVJ-1000 は2台。deck は、ディスクの入る場所の番号
+const dvjs = [1, 2].map((n) => ({ n, id: `dvj${n}`, name: `DVJ-1000 ${n}`, deck: n + 1, dvj: dvjx.createDvj(), cv: makeCanvas(), on: true }));
+let p10Switch = true;
+const SWITCH = { mixer: () => mixerSwitch, kp: () => kpSwitch, p10: () => p10Switch, dvj1: () => dvjs[0].on, dvj2: () => dvjs[1].on };
+const powered = (device) => isPowered(cables, ports, device) && (SWITCH[device]?.() ?? true);
 const vm = createMixer(W, H), ms = vm.state;
 const ctx = (cv) => cv.getContext('2d');
 const fill = (cv, color) => { const g = ctx(cv); g.fillStyle = color; g.fillRect(0, 0, W, H); return g; };
@@ -107,6 +121,9 @@ function signalAt(inputId, forMixer) {
   if (out.device === 'dvd2') return dvdCv[1];
   if (out.device === 'kp') return powered('kp') ? kpVideo.canvas : null;
   if (out.device === 'oc') return powered('oc') ? ocCv : null;
+  if (out.device === 'p10') return powered('p10') ? p10Cv : null;
+  const player = dvjs.find((u) => u.id === out.device);
+  if (player) return powered(player.id) ? player.cv : null;
   if (!powered('mixer')) return null;
   if (out.id === 'mixer.preview') return forMixer ? loopPreview : preview;
   return forMixer ? loopProgram : program;
@@ -150,12 +167,15 @@ function drawEntrancer(t, loop) {
 function drawVideo(t) {
   drawPc(t);
   drawDisc(0, t); drawDisc(1, t);
+  dvjs.forEach((u) => drawDvj(u, t));
   const n = fill(noise, '#111');
   for (let y = 0; y < H; y += 4) { n.fillStyle = `rgba(255,255,255,${Math.random() * 0.6})`; n.fillRect(0, y, W * Math.random(), 3); }
   ctx(lastProgram).drawImage(program, 0, 0); ctx(lastPreview).drawImage(preview, 0, 0);
   shrink(loopProgram, lastProgram); shrink(loopPreview, lastPreview);
 
   // entrancer がミキサーの入力へ戻っているときは先に作る。そうでなければ、今のミキサーの絵を受けたいので後
+  // P-10 は entrancer やミキサーより先に作る。ミキサーの出力を取り込むときは1コマ前の絵になる
+  drawP10(t);
   const kpFirst = [1, 2, 3, 4].some((i) => source(cables, ports, `mixer.in${i}`)?.device === 'kp');
   if (kpFirst) drawEntrancer(t, true);
   if (powered('mixer')) {
@@ -450,7 +470,13 @@ async function dvd(x, ry, n) {
   return { group: g, root: model.root, trayAt: model.trayAt, door };
 }
 const dvd1 = await dvd(-4.25, 0, 1), dvd2 = await dvd(4.25, 0, 2);
-const players = [dvd1, dvd2];
+const p10m = buildP10(), p10Group = group(-25.8, 0, 0.5);
+p10Group.add(p10m.root);
+for (const u of dvjs) {
+  u.m = buildDvj(); u.group = group(u.n === 1 ? -21.2 : -15.9, 0, 0.4); u.group.add(u.m.root);
+}
+// DVJ-1000 は差し込み口。出したディスクが手前に半分見える。蓋はないので、見えない代わりの物を回す
+const players = [dvd1, dvd2, ...dvjs.map((u) => ({ group: u.group, root: u.m.root, trayAt: u.m.trayAt, door: new THREE.Object3D(), slot: true }))];
 
 // ---------- CDバインダーとディスク ----------
 const binder = createBinder(POCKETS.length);
@@ -465,7 +491,10 @@ function placeAt(place) {
   if (deckIndex < 0) { binder.body.updateWorldMatrix(true, false); return binder.body.localToWorld(binder.pocket(POCKETS.indexOf(place))); }
   const p = players[deckIndex];
   p.root.updateWorldMatrix(true, false);
-  return p.root.localToWorld(p.trayAt.clone());
+  const at = p.trayAt.clone();
+  // 差し込み口: 出ている量に合わせて、中から手前へ
+  if (p.slot) at.z -= (1 - THREE.MathUtils.clamp(p.door.rotation.x / -1.9, 0, 1)) * 95 * MM;
+  return p.root.localToWorld(at);
 }
 function updateDiscs(t) {
   for (const mesh of discs) {
@@ -505,6 +534,14 @@ function holdBinder(dt) {
 }
 /** いま手に取れるディスク。プレーヤーの中のものは蓋が開いているときだけ */
 const takable = () => discs.filter((m) => { const place = shelf[m.userData.id], n = DECKS.indexOf(place); return n < 0 ? binder.shows(POCKETS.indexOf(place)) : deckState[n] === 'open'; });
+/** DVJ-1000 にディスクを置くと、そのまま吸い込む */
+function insert(u, id) {
+  if (!powered(u.id)) { say(`${u.name} の電源が入っていない`); return; }
+  if (!moveDisc(shelf, id, u.id)) { say('もうディスクが入っている'); return; }
+  players[u.deck].door.rotation.x = -1.9; // 手前に出た位置から滑り込む
+  deckState[u.deck] = 'loading'; closedAt[u.deck] = now; dvjx.load(u.dvj);
+  click(500);
+}
 function carry() {
   const { mesh } = carried;
   if (binder.state.open) { // バインダーの手前の宙を動かす
@@ -519,16 +556,21 @@ function carry() {
 function dropDisc(e) {
   const { mesh } = carried, id = mesh.userData.id;
   carried = null;
-  const near = [...DECKS, ...POCKETS.filter((_, i) => binder.shows(i))].map((place) => {
+  // DVJ-1000 は本体の上ならどこで離しても、差し込み口へ
+  const onto = dvjs.find((u) => u.group.visible && ray.intersectObject(u.m.root, true).length);
+  let near = [...DECKS, ...POCKETS.filter((_, i) => binder.shows(i))].map((place) => {
     const p = placeAt(place), right = V(1, 0, 0).applyQuaternion(camera.quaternion);
     const reach = dist(p.clone().addScaledVector(right, 1.1 * (DECKS.includes(place) ? 1 : held3.scale)), { clientX: screenOf(p).x, clientY: screenOf(p).y });
     return { place, d: dist(p, e) / reach };
   }).sort((a, b) => a.d - b.d)[0];
+  if (onto && !(POCKETS.includes(near.place) && near.d <= 1)) near = { place: onto.id, d: 0 }; // 開いたバインダーのポケットが先
   if (near.d > 1) { // どこでもない所で離したら、プレーヤーから外した分はバインダーへ。ほかは元の場所へ
     if (DECKS.includes(shelf[id])) { returnDisc(shelf, id); click(700); say('ディスクはバインダーに戻った'); }
     return;
   }
   const n = DECKS.indexOf(near.place);
+  const player = dvjs.find((u) => u.id === near.place);
+  if (player) { insert(player, id); return; }
   if (n >= 0 && deckState[n] !== 'open') say(`DVD ${n + 1} の蓋が開いていない`);
   else if (!moveDisc(shelf, id, near.place)) say('もうディスクが入っている');
   else click(700);
@@ -589,8 +631,9 @@ const pjLed = led(pj, -2.2, 86 * MM + 0.08, 1.5);
 
 // ---------- 電源タップ ----------
 // ELECOM T-WRM3810LG/RS の寸法図どおり。395×43.5×26mm、抜け止めの3ピンが8個（4個ずつ、間隔40mm）
-const tap = group(0, 0, -2.78);
-{
+const tap = group(0, 0, -2.78), tap2 = group(-28, 0, -2.78); // 2本目は左の机
+for (const [strip, id, title] of [[tap, 'tap', '電源タップ'], [tap2, 'tap2', '電源タップ 2']]) {
+  const tap = strip;
   const w = 395 * MM, d = 43.5 * MM, h = 26 * MM, body = std('#a9adb0', 0.55);
   box(tap, w, h, d, body, 0, h / 2, 0, 0.05);
   box(tap, w - 0.06, 0.012, 0.012, M.dark, 0, h * 0.45, d / 2, 0.004); // 上下の殻の合わせ目
@@ -611,7 +654,7 @@ const tap = group(0, 0, -2.78);
     box(tap, 0.53, 0.02, 0.53, M.dark, x, h + 0.004, 0, 0.008);
     box(tap, 0.49, 0.05, 0.49, std('#e4e3dc', 0.35), x, h + 0.015, 0, 0.015);
     add(tap, new THREE.PlaneGeometry(0.47, 0.47), faceMat, x, h + 0.042, 0).rotation.x = -Math.PI / 2;
-    addPort(tap, new THREE.Vector3(x, h + 0.07, 0), new THREE.Vector3(0, 1, 0), `tap.${i}`, 'outlet', 'supply', `電源タップの ${i + 1} 番`);
+    addPort(tap, new THREE.Vector3(x, h + 0.07, 0), new THREE.Vector3(0, 1, 0), `${id}.${i}`, 'outlet', 'supply', `${title}の ${i + 1} 番`);
   });
   cyl(tap, 0.075, 0.03, M.chrome, -190 * MM, h + 0.01, 0);
   add(tap, new THREE.SphereGeometry(0.052, 16, 8), new THREE.MeshBasicMaterial({ color: '#ff7a1a', toneMapped: false }), -190 * MM, h + 0.02, 0);
@@ -636,8 +679,10 @@ const beam = (() => {
 })();
 
 // 1mの太いコード。机の奥の縁から下へ垂らす
-const cord = add(scene, new THREE.BufferGeometry(), std('#8d9194', 0.5));
-function layCord() {
+const cord = add(scene, new THREE.BufferGeometry(), std('#8d9194', 0.5)), cord2 = add(scene, new THREE.BufferGeometry(), cord.material);
+const cordOf = (root) => (root === tap ? cord : root === tap2 ? cord2 : null);
+function layCord(tapRoot = tap) {
+  const tap = tapRoot, cord = cordOf(tapRoot);
   tap.updateWorldMatrix(true, false);
   const end = tap.localToWorld(new THREE.Vector3(395 * MM / 2 + 0.2, 0.18, 0));
   const out = tap.localToWorld(new THREE.Vector3(395 * MM / 2 + 1, 0.09, 0));
@@ -646,7 +691,7 @@ function layCord() {
   cord.geometry.dispose();
   cord.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path.map((v) => (v.isVector3 ? v : new THREE.Vector3(...v)))), 90, 0.075, 10);
 }
-layCord();
+layCord(); layCord(tap2);
 
 // ---------- ノートPC、VJコンソール、ダウンスキャンコンバーター ----------
 const pc = await loadPc();
@@ -717,9 +762,168 @@ for (const [id, role, name] of [['in', 'in', 'VIDEO IN（背面）'], ['out', 'o
   dial(kpm.knobs.volume, 'LINE INPUT VOLUME（音は未実装）', () => kp.lineVolume, (v) => { kp.lineVolume = v; });
 }
 
+// ---------- Roland P-10 と Pioneer DVJ-1000 ----------
+for (const [g, model, id, key, connector, role, name] of [
+  [p10Group, p10m, 'p10', 'in', 'rca', 'in', 'P-10 の VIDEO INPUT（背面）'],
+  [p10Group, p10m, 'p10', 'out', 'rca', 'out', 'P-10 の VIDEO OUTPUT（背面）'],
+  [p10Group, p10m, 'p10', 'dc', 'dc', 'power', 'P-10 の DC IN（背面）'],
+  ...dvjs.flatMap((u) => [['av', 'rca', 'out', 'VIDEO OUT'], ['preview', 'rca', 'out', 'PREVIEW OUT'], ['dc', 'dc', 'power', 'AC IN']]
+    .map(([key, connector, role, label]) => [u.group, u.m, u.id, key, connector, role, `${u.name} の ${label}（背面）`])),
+]) addPort(g, model.ports[key][0], model.ports[key][1], `${id}.${key}`, connector, role, name);
+
+/** 押す部品の登録。lit があれば、その間は色を変えて光らせる */
+function hardKey(mesh, tip, device, press, { release, lit, color = '#ff5f74' } = {}) {
+  mesh.userData = {
+    tip, press: () => { if (powered(device)) press(); }, release, lit, on: color,
+    color: lit ? `#${mesh.material.color.getHexString()}` : undefined, power: () => powered(device),
+  };
+  buttons.push(mesh);
+}
+const hardKnob = (group, tip, get, set, reset) => { group.userData = { tip, knob: { group, get, set, reset } }; knobs.push(group); };
+
+// 入力の今の絵を1コマ写し取る
+const grabP10 = () => {
+  const signal = signalAt('p10.in', false);
+  if (!signal) return null;
+  const copy = makeCanvas(); ctx(copy).drawImage(signal, 0, 0); return copy;
+};
+{
+  const k = p10m.keys, tip = (s) => `P-10: ${s}`;
+  const armed = (what) => () => p10.armed === what;
+  const arm = (what, message) => () => { const r = p10x.arm(p10, what); if (r === what) say(message); else if (r === 'recorded') say('録画した'); };
+  hardKey(k.still, tip('STILL（次に押すパッドへ静止画を取り込む）'), 'p10', arm('still', '取り込むパッドを押す'), { lit: armed('still'), color: '#7fb0ff' });
+  hardKey(k.movie, tip('MOVIE（次に押すパッドへ動画を録る。もう一度で止める）'), 'p10', arm('movie', '録画するパッドを押す'), { lit: () => p10.armed === 'movie' || !!p10.recording, color: '#ff5f74' });
+  hardKey(k.del, tip('DELETE（次に押すパッドを消す）'), 'p10', arm('delete', '消すパッドを押す'), { lit: armed('delete') });
+  hardKey(k.copy, tip('PAD COPY（再生中の素材を次に押すパッドへ）'), 'p10', arm('copy', 'コピー先のパッドを押す'), { lit: armed('copy') });
+  hardKey(k.ext, tip('EXT SOURCE（入力をそのまま出す）'), 'p10', () => { p10.ext = !p10.ext; }, { lit: () => p10.ext, color: '#c8ff3a' });
+  hardKey(k.reverse, tip('REVERSE（逆回し）'), 'p10', () => { p10.reverse = !p10.reverse; }, { lit: () => p10.reverse });
+  hardKey(k.strobe, tip('STROBE（押している間、明滅）'), 'p10', () => { p10.strobe = true; }, { release: () => { p10.strobe = false; }, lit: () => p10.strobe });
+  hardKey(k.repeat, tip('REPEAT A◂▸B（始点・終点・解除の順）'), 'p10', () => say({ a: 'A（始点）', b: 'B（終点）。繰り返す', off: '繰り返しを解除' }[p10x.pressRepeat(p10)]), { lit: () => p10.repeat.a !== null });
+  for (const id of ['menu', 'exit', 'enter', 'param']) hardKey(k[id], tip(`${id.toUpperCase()}（この簡易版では使わない）`), 'p10', () => {});
+  p10m.banks.forEach((m, i) => hardKey(m, tip(`BANK ${p10x.BANKS[i]}`), 'p10', () => { p10.bank = i; }, { lit: () => p10.bank === i, color: '#ff8a3a' }));
+  p10m.pads.forEach((m, i) => {
+    hardKey(m, tip(`パッド ${i + 1}`), 'p10', () => {
+      const message = { empty: 'このパッドは空', nosignal: '入力に信号がない', captured: '静止画を取り込んだ', recording: '録画中（もう一度押すと止まる）', recorded: '録画した', deleted: '消した', copied: 'コピーした' }[p10x.pressPad(p10, i, grabP10, now)];
+      if (message) say(message);
+    }, { lit: () => !!p10.pads[p10.bank][i] });
+    // 中身の種類で色が違う。再生中は白く
+    Object.defineProperty(m.userData, 'on', { get: () => (p10.playing?.bank === p10.bank && p10.playing.pad === i && !p10.ext ? '#ffffff' : p10.pads[p10.bank][i]?.type === 'still' ? '#5f9bff' : '#ff5f74') });
+  });
+  const k2 = p10m.knobs;
+  hardKnob(k2.speed, tip('SPEED（中央が等速）'), () => p10.speed, (v) => { p10.speed = v; }, () => { p10.speed = 0.5; });
+  hardKnob(k2.color, tip('COLOR（左で白黒、右で鮮やか）'), () => p10.color, (v) => { p10.color = v; }, () => { p10.color = 0.5; });
+  hardKnob(k2.fade, tip('VIDEO OUTPUT FADE（左で黒、右で白）'), () => p10.fade, (v) => { p10.fade = v; }, () => { p10.fade = 0.5; });
+  let volume = 0.3, value = 0.5;
+  hardKnob(k2.volume, tip('AUDIO VOLUME（音は未実装）'), () => volume, (v) => { volume = v; });
+  hardKnob(k2.value, tip('VALUE（バンクを選ぶ）'), () => value, (v) => { value = v; p10.bank = Math.round(v * 5); });
+  p10m.power.userData = { tip: 'P-10: POWER（背面の電源スイッチ）', press: () => { p10Switch = !p10Switch; } };
+  buttons.push(p10m.power);
+}
+for (const u of dvjs) {
+  const { dvj, id, deck } = u, k = u.m.keys, tip = (s) => `${u.name}: ${s}`;
+  const ready = () => powered(id) && ['play', 'pause', 'stop'].includes(deckState[deck]);
+  const key = (mesh, label, press, release) => hardKey(mesh, tip(label), id, () => { if (ready()) press(); }, { release });
+  key(k.play, 'PLAY/PAUSE', () => dvjx.pressPlay(dvj));
+  key(k.cue, 'CUE（止まっているとき: 頭出し点を決める・押している間だけ再生）', () => dvjx.pressCue(dvj), () => dvjx.releaseCue(dvj));
+  ['hotA', 'hotB', 'hotC'].forEach((id, i) => key(k[id], `HOT CUE ${'ABC'[i]}（1回目で覚え、次から頭出し）`, () => say(dvjx.pressHot(dvj, i) === 'stored' ? `HOT CUE ${'ABC'[i]} を覚えた` : `HOT CUE ${'ABC'[i]}`)));
+  key(k.rec, 'REC MODE（次に押す HOT CUE を覚え直す）', () => { dvj.recMode = !dvj.recMode; say(dvj.recMode ? '覚え直す HOT CUE を押す' : 'REC MODE 解除'); });
+  key(k.loopIn, 'LOOP IN（繰り返しの始め）', () => dvjx.loopIn(dvj));
+  key(k.loopOut, 'LOOP OUT（ここまでを繰り返す）', () => { if (!dvjx.loopOut(dvj)) say('先に IN を押す'); });
+  key(k.reloop, 'RELOOP/EXIT（ループを抜ける・戻る）', () => dvjx.reloop(dvj));
+  key(k.fourBeat, '4-BEAT（4拍のループ）', () => dvjx.fourBeat(dvj));
+  key(k.bounce, 'BACK & FORTH（ループを行って帰る）', () => { dvj.bounce = !dvj.bounce; say(dvj.bounce ? '往復ループ' : '往復をやめる'); });
+  key(k.direction, 'DIRECTION（FWD / REV）', () => { dvj.dir *= -1; say(dvj.dir > 0 ? 'FWD' : 'REV'); });
+  key(k.prev, 'PREVIOUS（10秒戻る）', () => dvjx.skip(dvj, -10));
+  key(k.next, 'NEXT（10秒進む）', () => dvjx.skip(dvj, 10));
+  key(k.rev, 'REV（押している間、早戻し）', () => { dvj.search = -8; }, () => { dvj.search = 0; });
+  key(k.fwd, 'FWD（押している間、早送り）', () => { dvj.search = 8; }, () => { dvj.search = 0; });
+  hardKey(k.jogMode, tip('JOG MODE（VINYL: 上面を触ると止まる）'), id, () => { dvj.vinyl = !dvj.vinyl; say(dvj.vinyl ? 'VINYL' : 'CDJ'); });
+  hardKey(k.range, tip('TEMPO（テンポの幅を切り替え）'), id, () => { dvj.range = (dvj.range + 1) % dvjx.RANGES.length; say(`テンポ ${dvjx.RANGES[dvj.range].name}`); });
+  hardKey(k.reset, tip('TEMPO RESET'), id, () => { dvj.tempo = 0.5; });
+  hardKey(k.master, tip('MASTER TEMPO（音は未実装）'), id, () => {});
+  // EJECT は電源が入っていれば、いつでも出し入れできる
+  hardKey(k.eject, tip('EJECT（ディスクを出す・戻す）'), id, () => {
+    if (deckState[deck] !== 'open') { deckState[deck] = 'open'; return; }
+    deckState[deck] = discAt(shelf, id) ? 'loading' : 'nodisc'; closedAt[deck] = now; dvjx.load(dvj);
+  });
+  hardKnob(u.m.knobs.brake, tip('TOUCH/BRAKE（止まるまでの長さ）'), () => dvj.brake, (v) => { dvj.brake = v; }, () => { dvj.brake = 0.2; });
+  hardKnob(u.m.knobs.start, tip('RELEASE/START（走り出すまでの長さ）'), () => dvj.start, (v) => { dvj.start = v; }, () => { dvj.start = 0.2; });
+  u.m.power.userData = { tip: tip('POWER（背面の電源スイッチ）'), press: () => { u.on = !u.on; } };
+  buttons.push(u.m.power);
+}
+let dvjHand = null; // ジョグかテンポのつまみを持っている
+/** ポインタが高さ y の面に当たる位置（DVJ-1000 の中の座標） */
+function dvjPoint(u, y) {
+  const at = u.group.localToWorld(new THREE.Vector3(0, y, 0)).y;
+  const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -at), new THREE.Vector3());
+  return p && u.group.worldToLocal(p);
+}
+/** ポインタの下にあるジョグ */
+function onJog() {
+  for (const u of dvjs) {
+    const p = u.group.visible && dvjPoint(u, JOG.top);
+    if (p && Math.hypot(p.x - JOG.x, p.z - JOG.z) <= JOG.r) return { u, p };
+  }
+  return null;
+}
+function moveDvjHand() {
+  const { u } = dvjHand, p = dvjPoint(u, JOG.top);
+  if (!p) return;
+  if (dvjHand.slider) { u.dvj.tempo = THREE.MathUtils.clamp((p.z - SLIDER.z0) / (SLIDER.z1 - SLIDER.z0), 0, 1); return; } // 手前が＋
+  const angle = Math.atan2(p.z - JOG.z, p.x - JOG.x);
+  const turns = Math.atan2(Math.sin(angle - dvjHand.angle), Math.cos(angle - dvjHand.angle)) / (Math.PI * 2);
+  dvjHand.angle = angle; dvjx.jog(u.dvj, turns);
+}
+
+function drawDvj(u, t) {
+  const { dvj, cv, deck } = u;
+  if (deckState[deck] === 'loading' && t - closedAt[deck] > LOADING) { deckState[deck] = 'play'; dvj.playing = true; }
+  const state = deckState[deck], disc = discAt(shelf, u.id);
+  const message = { open: 'EJECT', loading: '読み込み中…', nodisc: 'ディスクがありません' }[state] ?? (disc ? null : 'ディスクがありません');
+  if (message) { const g = fill(cv, '#000'); g.fillStyle = '#fff'; g.font = 'bold 22px monospace'; g.fillText(message, 20, 40); return message; }
+  const g = ctx(cv); g.save(); disc.draw(g, dvj.pos); g.restore();
+  return null;
+}
+
+/** 表示窓: 曲名、時間、テンポ、位置の帯 */
+function updateDvj(u, t) {
+  const { dvj, deck, m: dvjm } = u;
+  const on = powered(u.id), g = ctx(dvjm.screenCv), disc = discAt(shelf, u.id), loaded = on && ['play', 'pause', 'stop'].includes(deckState[deck]) && disc;
+  g.fillStyle = '#04060a'; g.fillRect(0, 0, 512, 150);
+  if (on) {
+    g.fillStyle = '#eaf2ff'; g.textAlign = 'left'; g.font = 'bold 22px monospace';
+    g.fillText(loaded ? disc.title : deckState[deck] === 'open' ? 'EJECT' : deckState[deck] === 'loading' ? 'LOADING' : 'NO DISC', 14, 28);
+    const two = (v) => String(Math.floor(v)).padStart(2, '0');
+    g.font = 'bold 42px monospace'; g.fillText(loaded ? `${two(dvj.pos / 60)}:${two(dvj.pos % 60)}.${Math.floor((dvj.pos % 1) * 10)}` : '--:--.-', 14, 80);
+    g.textAlign = 'right'; g.font = 'bold 30px monospace';
+    g.fillText(`${((dvjx.tempoRate(dvj) - 1) * 100).toFixed(1)}%`, 498, 70);
+    g.fillStyle = '#ff5248'; g.font = 'bold 18px monospace'; g.fillText(`${dvjx.RANGES[dvj.range].name}  ${dvj.vinyl ? 'VINYL' : 'CDJ'}  ${dvj.dir > 0 ? 'FWD' : 'REV'}`, 498, 28);
+    for (let i = 0; i < 96; i++) { // 波形の帯と、今の位置
+      g.fillStyle = loaded && i / 96 <= (dvj.pos % 60) / 60 ? '#4aa8ff' : '#2a3550';
+      const h = 6 + Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)) * 26;
+      g.fillRect(14 + i * 5, 132 - h, 3, h);
+    }
+    if (dvj.loop.in !== null) { g.fillStyle = '#ffb020'; g.textAlign = 'left'; g.font = 'bold 18px monospace'; g.fillText(dvj.loop.on ? (dvj.bounce ? 'LOOP ⇄' : 'LOOP') : 'IN', 14, 146); }
+  }
+  dvjm.screen.needsUpdate = true;
+  if (loaded) dvjm.mark.rotation.y = -dvj.pos * 3.5;
+  dvjm.rings.play.visible = on && (dvj.playing || t % 0.8 < 0.4);
+  dvjm.rings.cue.visible = on && (!dvj.playing || Math.abs(dvj.pos - dvj.cue) < 0.1);
+  dvjm.slider.position.z = SLIDER.z0 + dvj.tempo * (SLIDER.z1 - SLIDER.z0);
+  dvjm.lamps.forEach((m, i) => m.material.color.set(on && (i === 0 ? dvj.vinyl : 4 - i === dvj.range) ? m.userData.on : '#333'));
+}
+
+/** P-10 の液晶は、出力の絵を出す */
+function drawP10(t) {
+  if (powered('p10')) p10x.render(p10, ctx(p10Cv), signalAt('p10.in', false), t, W, H);
+  else fill(p10Cv, '#000');
+  ctx(p10m.lcdCv).drawImage(p10Cv, 0, 0);
+  p10m.lcd.needsUpdate = true;
+}
+
 // ---------- 書画カメラ ----------
 const ocm = buildDocumentCamera(ocStage);
-const ocGroup = group(-18, 0, 0.6);
+const ocGroup = group(-33, 0, 0.6);
 ocGroup.add(ocm.root);
 jack(ocGroup, 80 * MM, 0.27, -135 * MM, 'oc.out', 'rca', 'out', '書画カメラの VIDEO OUT（背面）', '#222', 'VIDEO OUT');
 jack(ocGroup, 130 * MM, 0.27, -135 * MM, 'oc.dc', 'dc', 'power', '書画カメラの DC IN（背面）', '#222', 'DC IN');
@@ -905,10 +1109,10 @@ function makePlug(connector) {
   if (connector === 'usbb') { box(g, 0.18, 0.18, 0.32, std('#cfc7b4', 0.5), 0, 0, 0.18, 0.04); box(g, 0.12, 0.12, 0.12, M.chrome, 0, 0, -0.04, 0.02); }
   scene.add(g); return g;
 }
-const LOOK = { video: ['#17181a', 0.04, 30], power: ['#17181a', 0.05, 32], vga: ['#3a4a8a', 0.07, 24], usb: ['#cfc7b4', 0.035, 24] };
+const LOOK = { video: ['#17181a', 0.04, 36], power: ['#17181a', 0.05, 38], vga: ['#3a4a8a', 0.07, 24], usb: ['#cfc7b4', 0.035, 24] };
 function addCable(type, a, b, slot) {
   const [color, r, max] = LOOK[type];
-  const x = -6.5 + slot * 0.64; // 全部がスーツケースの幅に収まる間隔
+  const x = -6.5 + slot * 0.5; // 全部がスーツケースの幅に収まる間隔
   const rest = [V(x - 0.35, -0.25, 4.85), V(x + 0.35, -0.25, 6.0)]; // 使っていないときはスーツケースの中
   const ends = [a, b].map((connector, i) => ({ connector, port: null, rest: rest[i].clone(), home: rest[i], mesh: makePlug(connector) }));
   const mesh = add(scene, new THREE.BufferGeometry(), std(color, 0.45));
@@ -926,6 +1130,8 @@ addCable('power', 'dc', 'outlet', 14);
 addCable('video', 'rca', 'rca', 15);
 addCable('power', 'dc', 'outlet', 16);
 [17, 18, 19, 20, 21].forEach((i) => addCable('video', 'rca', 'rca', i)); // 予備のRCA
+[22, 23].forEach((i) => addCable('video', 'rca', 'rca', i));
+[24, 25, 26].forEach((i) => addCable('power', 'dc', 'outlet', i));
 
 let held = null; // { cable, i, pos, snap }
 const flat = (v) => V(v.x, 0, v.z).normalize();
@@ -993,14 +1199,34 @@ function tidy(cable) {
 function unplugAll() {
   for (const c of cables) for (const e of c.ends) { e.port = null; e.rest.copy(e.home); }
 }
-function wireExample() {
-  unplugAll();
-  mixerSwitch = kpSwitch = true;
-  [['dvd1.av', 'mixer.in1'], ['dvd2.av', 'mixer.in2'], ['mixer.out1', 'kp.in'], ['mixer.preview', 'monitor.in'], null,
-    ['mixer.dc', 'tap.0'], ['monitor.ac', 'tap.1'], ['projector.ac', 'tap.2'],
-    ['laptop.vga', 'conv.rgbin'], ['conv.video', 'mixer.in3'], ['console.usb', 'laptop.usb'], ['conv.dc', 'tap.3'], ['laptop.ac', 'tap.4'],
-    ['kp.out', 'projector.in'], ['kp.dc', 'tap.5'], ['oc.out', 'mixer.in4'], ['oc.dc', 'tap.6']]
-    .forEach((pair, c) => pair?.forEach((id, i) => { cables[c].ends[i].port = id; }));
+/** お手本: 機材を出して並べ、配線する */
+function applyExample(key) {
+  const example = EXAMPLES[key];
+  unpackAll(); unplugAll();
+  mixerSwitch = kpSwitch = p10Switch = true; dvjs.forEach((u) => { u.on = true; });
+  kp.video = example.video;
+  for (const item of items) {
+    if (!(item.name in example.gear)) { stow(item); if (cordOf(item.root)) cordOf(item.root).visible = false; continue; }
+    const at = example.gear[item.name];
+    if (at) moveItem(item, { x: at[0], z: at[1] });
+  }
+  // プレーヤーにディスクが無ければ、バインダーから入れて再生する
+  DECKS.forEach((place, n) => {
+    if (!discAt(shelf, place)) {
+      const pocket = POCKETS.find((p) => discAt(shelf, p));
+      if (pocket) moveDisc(shelf, discAt(shelf, pocket).id, place);
+    }
+    deckState[n] = discAt(shelf, place) ? 'play' : 'nodisc';
+  });
+  dvjs.forEach((u) => { u.dvj.playing = true; });
+  // 端子の形が合う、空いているケーブルを使う
+  const free = [...cables];
+  for (const pair of example.wires) {
+    const i = free.findIndex((c) => pair.every((id, end) => c.ends[end].connector === ports.get(id).connector));
+    if (i < 0) { console.warn('ケーブルが足りない', pair); continue; }
+    const [cable] = free.splice(i, 1);
+    pair.forEach((id, end) => { cable.ends[end].port = id; });
+  }
 }
 
 // ---------- 音 ----------
@@ -1033,7 +1259,9 @@ function setLight(mode) {
   beam.userData.dark = !day;
   scene.environmentIntensity = day ? 0.55 : 0.12;
   scene.background = new THREE.Color(day ? '#bdb6a6' : '#07060a');
-  mark('light', mode);
+  // 1つのボタンで切り替える。字は今の状態、明るいときは黄色
+  const button = document.querySelector('[data-light]');
+  button.textContent = day ? '照明：明るい' : '照明：暗い'; button.classList.toggle('on', day);
 }
 const mark = (key, value) => document.querySelectorAll(`[data-${key}]`).forEach((b) => b.classList.toggle('on', b.dataset[key] === value));
 
@@ -1046,21 +1274,14 @@ const VIEWS = {
 };
 let fly = null;
 function setView(name) {
-  // 書画カメラの視点は、置いた場所と向きに合わせて台を手前上から見る
-  const atCamera = (x, y, z) => V(x, y, z).applyAxisAngle(V(0, 1, 0), ocGroup.rotation.y).add(ocGroup.position);
-  if (name === 'doc' && items.find((i) => i.root === ocGroup).packed) { say('書画カメラはスーツケースの中'); return; }
-  fly = name === 'doc' ? { pos: atCamera(0.1, 9, 6), target: atCamera(0.1, 0.8, 0.3) } : VIEWS[name]; mark('view', name === 'load' ? 'mixer' : name);
+  fly = VIEWS[name]; mark('view', name === 'load' ? 'mixer' : name);
 }
 controls.addEventListener('start', () => { fly = null; });
 document.getElementById('bar').onclick = (e) => {
   const d = e.target.dataset;
   if (d.view) setView(d.view);
-  if (d.light) setLight(d.light);
+  if (d.light) setLight(night ? 'day' : 'night');
   if (d.mode === 'place') setPlacing(!placing);
-  if (d.place === 'reset') unpackAll();
-  if (d.load) startLoadIn();
-  if (d.wire === 'clear') unplugAll();
-  if (d.wire === 'example') { unpackAll(); wireExample(); }
 };
 addEventListener('keydown', (e) => {
   if (e.code !== 'Space') return;
@@ -1078,6 +1299,12 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => held_keys.delete(e.code));
 addEventListener('blur', () => held_keys.clear());
+function slide(dx) {
+  const to = controls.target.clone();
+  to.x = THREE.MathUtils.clamp(to.x + dx, -36, 14);
+  camera.position.add(to.clone().sub(controls.target));
+  controls.target.copy(to);
+}
 function moveByKeys(dt) {
   const k = (...codes) => (codes.some((c) => held_keys.has(c)) ? 1 : 0);
   const side = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
@@ -1088,11 +1315,7 @@ function moveByKeys(dt) {
   const fast = k('ShiftLeft', 'ShiftRight') ? 2.3 : 1;
   // 机の長い辺と平行にだけ動く。裏から見ているときは左右が逆になる
   const dir = Math.sign(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).x) || 1;
-  const to = controls.target.clone();
-  to.x += dir * side * 7 * fast * dt;
-  to.x = THREE.MathUtils.clamp(to.x, -36, 14);
-  camera.position.add(to.clone().sub(controls.target));
-  controls.target.copy(to);
+  slide(dir * side * 7 * fast * dt);
   const offset = camera.position.clone().sub(controls.target);
   offset.setLength(THREE.MathUtils.clamp(offset.length() * Math.exp(-zoom * 1.3 * fast * dt), controls.minDistance, controls.maxDistance));
   camera.position.copy(controls.target).add(offset);
@@ -1147,6 +1370,9 @@ buildStand();
 
 // ---------- 配置を変える ----------
 // このモードの間は、机の上の機材をつかんで置き直せる。Q・E で向きを変える
+// 飾り（飲み物と黒ガムテープ）。[名前, 形, 半径, x, z, 種類]。テープを先に並べる
+const props = [['黒ガムテープ', gaffaTape, 70, 3.1, 2.8, 'tape'], ['ハイネケン', heineken, 33, 3.1, 2.8, 'drink'], ['レッドブル', redbull, 27, -2.8, 2.8, 'drink'], ['ウーロンハイ', oolongHigh, 40, 5, 2.8, 'drink']]
+  .map(([name, build, r, x, z, prop]) => { const root = group(x, 0, z); root.add(build()); return { name, root, w: 2 * r * MM, d: 2 * r * MM, prop }; });
 const items = [
   { name: 'ミキサー', root: mixer, w: 225 * MM, d: 295 * MM },
   { name: 'entrancer', root: kpGroup, w: KP_SIZE.w, d: KP_SIZE.d },
@@ -1158,8 +1384,12 @@ const items = [
   { name: 'コンソール', root: pc.console, w: pcLayout.console.w * MM, d: pcLayout.console.d * MM },
   { name: '変換器', root: pc.conv, w: pcLayout.conv.w * MM, d: pcLayout.conv.d * MM },
   { name: '電源タップ', root: tap, w: 419 * MM, d: 43.5 * MM },
+  { name: '電源タップ 2', root: tap2, w: 419 * MM, d: 43.5 * MM },
+  { name: 'P-10', root: p10Group, w: P10_SIZE.w, d: P10_SIZE.d },
+  ...dvjs.map((u) => ({ name: u.name, root: u.group, w: DVJ_SIZE.w, d: DVJ_SIZE.d + 1, cz: 0.1 })), // 出てきたディスクと放熱フィンのぶん
   { name: 'DVDバインダー', root: binder.root, w: BINDER_CLOSED.w, d: BINDER_CLOSED.d },
   { name: '書画カメラ', root: ocGroup, w: 10.2, d: 300 * MM, cz: 15 * MM }, // 確認モニターと置き場の箱まで含む
+  ...props,
 ];
 const footprint = (i) => ({ x: i.root.position.x, z: i.root.position.z, ry: i.root.rotation.y, w: i.w, d: i.d, cz: i.cz });
 const standItem = items.find((i) => i.root === stand), laptopItem = items.find((i) => i.root === pc.laptop);
@@ -1171,11 +1401,16 @@ const shadows = new Map(items.filter((i) => i !== standItem).map((i) => {
 }));
 for (const i of items) i.home = { x: i.root.position.x, z: i.root.position.z, ry: i.root.rotation.y, on: i.on };
 let placing = false, chosen = null, moving = null;
+let pull = null, pjPull = false; // 棚の絵／プロジェクターをつかんでいる
+const shelfTray = document.getElementById('shelf');
 const mat = new THREE.MeshBasicMaterial({ color: '#3dff7a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
 const mark2d = add(scene, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat);
 mark2d.castShadow = mark2d.receiveShadow = false;
 const mounted = (item) => item === laptopItem && item.on && !item.packed;
-const blocked = (item) => !mounted(item) && items.some((other) => other !== item && !other.packed && !mounted(other) && overlaps(footprint(item), footprint(other)));
+// ドリンクがテープの穴に立っているか
+const apart = (a, b) => Math.hypot(a.root.position.x - b.root.position.x, a.root.position.z - b.root.position.z);
+const nested = (a, b) => ((a.prop === 'tape' && b.prop === 'drink') || (a.prop === 'drink' && b.prop === 'tape')) && apart(a, b) < 0.05;
+const blocked = (item) => !mounted(item) && items.some((other) => other !== item && !other.packed && !mounted(other) && !nested(item, other) && overlaps(footprint(item), footprint(other)));
 const tooFar = () => cables.some((c) => {
   const [a, b] = c.ends.map((e) => ports.get(e.port));
   return a && b && a.pos.distanceTo(b.pos) > c.max;
@@ -1198,6 +1433,13 @@ function seatLaptop() {
 }
 function moveItem(item, { x, z, ry = item.root.rotation.y, on = item.on }) {
   item.on = on;
+  const inside = item.prop === 'tape' && !item.packed ? items.filter((d) => d.prop === 'drink' && !d.packed && nested(item, d)) : [];
+  if (item.prop === 'drink' && !item.packed) {
+    // テープの上に持ってくると、空いていれば穴に収まる
+    const tape = items.find((t) => t.prop === 'tape' && !t.packed && Math.hypot(t.root.position.x - x, t.root.position.z - z) < t.w / 2
+      && !items.some((d) => d !== item && d.prop === 'drink' && !d.packed && nested(t, d)));
+    if (tape) ({ x, z } = tape.root.position);
+  }
   if (!mounted(item)) {
     if (item === laptopItem) item.root.rotation.x = 0;
     item.root.rotation.y = ry;
@@ -1205,6 +1447,7 @@ function moveItem(item, { x, z, ry = item.root.rotation.y, on = item.on }) {
     item.root.position.x = to.x; item.root.position.z = to.z;
     if (item === laptopItem && !item.packed) item.root.position.y = item.y;
   }
+  for (const drink of inside) { drink.root.position.x = item.root.position.x; drink.root.position.z = item.root.position.z; }
   item.root.updateWorldMatrix(true, true);
   if (mounted(laptopItem) && (item === laptopItem || item === standItem)) seatLaptop();
   for (const port of ports.values()) {
@@ -1212,7 +1455,7 @@ function moveItem(item, { x, z, ry = item.root.rotation.y, on = item.on }) {
     const ring = rings.get(port.id);
     ring.position.copy(port.pos); ring.lookAt(port.pos.clone().add(port.dir));
   }
-  if (item.root === tap) layCord();
+  if (cordOf(item.root)) layCord(item.root);
   showMark();
 }
 /** 置けない場所なら、動かす前に戻す */
@@ -1237,22 +1480,27 @@ function itemAt() {
   while (o) { const found = items.find((i) => i.root === o); if (found) return found; o = o.parent; }
   return null;
 }
+/** 棚を開いている間は、机の機材をドラッグで動かせて、棚へ戻せる */
 function setPlacing(on) {
   placing = on; chosen = moving = null; showMark();
   document.querySelector('[data-mode=place]').classList.toggle('on', on);
-  if (on) binder.state.open = false;
-  if (on) say('機材をドラッグで移動。Q・E で向きを変える');
+  document.body.classList.toggle('shelf-open', on);
+  shelfTray.hidden = !on;
+  if (on) { binder.state.open = false; renderCase(); }
 }
 function resetPlaces() {
   for (const i of items) if (!i.packed) moveItem(i, i.home);
 }
 addEventListener('keydown', (e) => {
   if (ocDrag && (e.code === 'KeyQ' || e.code === 'KeyE')) { doc.rotate(ocDrag.it, (e.code === 'KeyQ' ? -1 : 1) * Math.PI / 12); return; }
-  if (!chosen || !(placing || moving) || (e.code !== 'KeyQ' && e.code !== 'KeyE')) return;
-  const from = where(chosen);
-  moveItem(chosen, { ...from, ry: from.ry + (e.code === 'KeyQ' ? 1 : -1) * Math.PI / 12 });
-  if (!moving) settle(chosen, from); // 持っている間は、離すときに確かめる
+  if (e.code === 'KeyQ' || e.code === 'KeyE') turnChosen(e.code === 'KeyQ' ? 1 : -1);
 });
+function turnChosen(way) {
+  if (!chosen || !(placing || moving)) return;
+  const from = where(chosen);
+  moveItem(chosen, { ...from, ry: from.ry + way * Math.PI / 12 });
+  if (!moving) settle(chosen, from); // 持っている間は、離すときに確かめる
+}
 
 // ---------- 搬入 ----------
 // 机の手前の台にスーツケースがある。押すと機材メニューが開き、選んだ機材を机へ運んで置く。しまうのもここから
@@ -1296,7 +1544,7 @@ function stowProjector(on) {
     const ring = rings.get(port.id); ring.position.copy(port.pos);
   }
 }
-const DEVICE = { 書画カメラ: 'oc', ミキサー: 'mixer', 'DVD 1': 'dvd1', 'DVD 2': 'dvd2', モニター: 'monitor', ノートPC: 'laptop', コンソール: 'console', 変換器: 'conv', 電源タップ: 'tap', プロジェクター: 'projector', entrancer: 'kp' };
+const DEVICE = { 'P-10': 'p10', 'DVJ-1000 1': 'dvj1', 'DVJ-1000 2': 'dvj2', '電源タップ 2': 'tap2', 書画カメラ: 'oc', ミキサー: 'mixer', 'DVD 1': 'dvd1', 'DVD 2': 'dvd2', モニター: 'monitor', ノートPC: 'laptop', コンソール: 'console', 変換器: 'conv', 電源タップ: 'tap', プロジェクター: 'projector', entrancer: 'kp' };
 /** しまう機材に挿さっているケーブルを抜く（タップなら、そこに挿した電源も） */
 function unplugDevice(device) {
   for (const c of cables) {
@@ -1314,7 +1562,7 @@ function unpackAll() {
   loading = false; moving = null; closeCase();
   for (const i of items) if (i.packed) takeOut(i);
   stowProjector(false);
-  tap.visible = cord.visible = true;
+  tap.visible = cord.visible = cord2.visible = true;
   resetPlaces();
 }
 function startLoadIn() {
@@ -1327,57 +1575,65 @@ function startLoadIn() {
   });
   binder.state.open = false;
   loading = true;
-  items.forEach(stow); cord.visible = false;
+  items.forEach(stow); cord.visible = cord2.visible = false;
   stowProjector(true);
   setView('load');
-  say('スーツケースを押して、機材を出す');
+  openCase();
+  say('下の棚から机へドラッグして出す');
 }
 
-// ---------- スーツケースの中身（機材メニュー） ----------
-const caseMenu = document.getElementById('case');
+// ---------- 機材の棚 ----------
+// まだ出していない機材が絵で並ぶ。机へドラッグすると出て、机から棚へドラッグするとしまう
 const caseEntries = () => [
   ...items.map((item) => ({ name: item.name, item, inside: !!item.packed })),
   { name: 'プロジェクター', inside: !pj.visible },
 ];
+const pictures = new Map();
+function pictureOf(c) {
+  if (!pictures.has(c.name)) { pictures.set(c.name, thumbnail(renderer, scene.environment, c.item?.root ?? pj)); resize(); }
+  return pictures.get(c.name);
+}
 function renderCase() {
-  const list = caseEntries(), n = list.filter((c) => c.inside).length;
-  caseMenu.querySelector('h2').textContent = n ? `スーツケース（中に ${n} 点）` : 'スーツケース（空）';
-  caseMenu.querySelector('ul').replaceChildren(...list.map((c) => {
-    const li = document.createElement('li'), name = document.createElement('span'), b = document.createElement('button');
-    li.className = c.inside ? 'in' : '';
-    name.textContent = c.name;
-    b.textContent = c.inside ? '出す' : 'しまう';
-    b.onclick = () => (c.inside ? fromCase : intoCase)(c);
-    li.append(name, b);
+  const list = caseEntries().filter((c) => c.inside);
+  shelfTray.querySelector('h2').textContent = list.length ? `机へドラッグして出す（残り ${list.length} 点）・机の機材はここへ戻せる` : '机の機材をここへドラッグすると、しまえる';
+  shelfTray.querySelector('ul').replaceChildren(...list.map((c) => {
+    const li = document.createElement('li'), img = document.createElement('img'), name = document.createElement('span');
+    img.src = pictureOf(c); img.alt = ''; img.draggable = false;
+    name.textContent = c.name; li.dataset.name = c.name;
+    li.append(img, name);
     return li;
   }));
 }
-function openCase() { renderCase(); caseMenu.hidden = false; }
-function closeCase() { caseMenu.hidden = true; }
-caseMenu.querySelector('header button').onclick = closeCase;
+function openCase() { setPlacing(true); }
+function closeCase() { setPlacing(false); }
+shelfTray.querySelector('header button').onclick = closeCase;
+shelfTray.querySelector('.tools').onclick = (e) => {
+  const d = e.target.dataset;
+  if (d.load) { startLoadIn(); return; }
+  if (d.wire === 'clear') { unplugAll(); return; }
+  if (d.place === 'reset') unpackAll();
+  else if (d.wire) applyExample(d.wire);
+  else return;
+  if (d.wire) setView('mixer');
+  openCase(); // 全部出すと棚は閉じるので、開き直す
+};
 function checkDone() {
-  if (!loading || caseEntries().some((c) => c.inside)) return;
+  if (!loading || caseEntries().some((c) => c.inside && !c.item?.prop)) return;
   loading = false; closeCase(); say('全部出しました。次は配線'); setView('mixer');
 }
-/** 出す。机に置くものは、ポインタに付いてくるので、クリックで置く */
+/** 出す。机に置くものは指（ポインタ）に付いてくるので、離した所に置く */
 function fromCase(c) {
-  if (moving) putBack();
   click(600);
-  if (c.name === 'プロジェクター') { stowProjector(false); say('プロジェクターをスタンドに載せた'); }
-  else {
-    const { item } = c;
-    takeOut(item);
-    if (item.root === tap) cord.visible = true;
-    moveItem(item, { ...item.home, on: item.on === undefined ? undefined : item.home.on && !standItem.packed });
-    chosen = item; moving = { item, fromCase: true, dx: 0, dz: 0 };
-    say('机の上でクリックすると置ける（Q・E で回す、Esc で戻す）');
-    showMark();
-  }
-  renderCase(); checkDone();
+  if (c.name === 'プロジェクター') { stowProjector(false); say('プロジェクターをスタンドに載せた'); renderCase(); checkDone(); return; }
+  const { item } = c;
+  takeOut(item);
+  if (cordOf(item.root)) cordOf(item.root).visible = true;
+  moveItem(item, { ...item.home, on: item.on === undefined ? undefined : item.home.on && !standItem.packed });
+  chosen = item; moving = { item, fromCase: true, dx: 0, dz: 0 };
+  showMark(); renderCase();
 }
 /** しまう */
 function intoCase(c) {
-  if (moving) putBack();
   click(400);
   unplugDevice(DEVICE[c.name]);
   if (c.name === 'プロジェクター') stowProjector(true);
@@ -1385,27 +1641,50 @@ function intoCase(c) {
     if (c.item === standItem && mounted(laptopItem)) moveItem(laptopItem, { ...where(laptopItem), on: false });
     if (c.item.root === binder.root) binder.state.open = false;
     stow(c.item);
-    if (c.item.root === tap) cord.visible = false;
+    if (cordOf(c.item.root)) cordOf(c.item.root).visible = false;
     if (chosen === c.item) chosen = null;
     showMark();
   }
-  renderCase();
+  say(`${c.name}を棚にしまった`);
+  if (placing) renderCase();
 }
-/** 持ち上げた機材を、置かずにスーツケースへ戻す */
+/** 持ち上げた機材を、置かずに棚へ戻す */
 function putBack() {
   const { item } = moving; moving = null;
-  stow(item); if (item.root === tap) cord.visible = false;
+  stow(item); if (cordOf(item.root)) cordOf(item.root).visible = false;
   chosen = null; showMark();
-  if (!caseMenu.hidden) renderCase();
+  if (placing) renderCase();
 }
-/** 出した機材を机に置く。置けないときは持ったまま */
+/** 棚から出した機材を机に置く。置けないときは棚へ戻る */
 function putDown(done) {
   const { item } = done;
   const onDesk = ray.ray.intersectPlane(deskPlane, hit) && hit.x > DESK.x0 - 1 && hit.x < DESK.x1 + 1 && hit.z > DESK.z0 - 1 && hit.z < DESK.z1 + 0.6;
-  const reason = !onDesk && !mounted(item) ? '机の上で置く' : blocked(item) ? 'ほかの機材と重なる' : null;
-  if (reason) { say(reason); moving = done; return; }
-  click(700); chosen = null; checkDone();
+  const reason = !onDesk && !mounted(item) ? '机の上で離すと置ける' : blocked(item) ? 'ほかの機材と重なる' : null;
+  if (reason) { say(reason); moving = done; putBack(); return; }
+  click(700); chosen = item; showMark(); // そのまま ⟲ ⟳ で向きを直せる
+  checkDone();
 }
+const overShelf = (e) => !shelfTray.hidden && e.clientY >= shelfTray.getBoundingClientRect().top;
+/** 指で持っている機材は、指の少し上に出す */
+const lifted = (e) => (e.pointerType === 'touch' && moving?.fromCase ? { clientX: e.clientX, clientY: e.clientY - 40 } : e);
+
+// 棚の絵をつかむ。横になぞると棚が流れ、上（机のほう）へ引くと出る
+shelfTray.querySelector('ul').addEventListener('pointerdown', (e) => {
+  const card = e.target.closest('li');
+  if (card && e.button === 0 && !secondFinger(e)) pull = { name: card.dataset.name, x: e.clientX, y: e.clientY };
+});
+addEventListener('pointermove', (e) => {
+  if (!pull || secondFinger(e)) return;
+  const dx = e.clientX - pull.x, dy = e.clientY - pull.y;
+  if (Math.hypot(dx, dy) < 8 || (e.pointerType === 'touch' && Math.abs(dx) > -dy)) return;
+  const entry = caseEntries().find((c) => c.name === pull.name && c.inside);
+  pull = null;
+  if (entry) fromCase(entry);
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, (e) => {
+  if (pull && type === 'pointerup' && !secondFinger(e)) say('机へドラッグして出す');
+  pull = null;
+});
 addEventListener('keydown', (e) => { if (e.code === 'Escape') { if (moving?.fromCase) putBack(); else closeCase(); } });
 
 // ---------- 操作 ----------
@@ -1432,7 +1711,7 @@ function nearestPort(e, radius, ok = () => true) {
   }
   return best;
 }
-function nearestPlug(e, radius = 28) {
+function nearestPlug(e, radius = touchy ? 36 : 28) {
   let best = null, d = radius;
   for (const cable of cables) cable.ends.forEach((end, i) => {
     const port = ports.get(end.port);
@@ -1446,7 +1725,11 @@ function nearestPlug(e, radius = 28) {
 function showTip(e, text) {
   tip.style.display = text ? 'block' : 'none';
   if (!text) return;
-  tip.textContent = text; tip.style.left = `${e.clientX + 14}px`; tip.style.top = `${e.clientY + 14}px`;
+  tip.textContent = text;
+  if (e.pointerType === 'touch') { // 指に隠れないように、上の中央寄りへ
+    tip.style.left = `${THREE.MathUtils.clamp(e.clientX - tip.offsetWidth / 2, 4, innerWidth - tip.offsetWidth - 4)}px`;
+    tip.style.top = `${Math.max(4, e.clientY - 64)}px`;
+  } else { tip.style.left = `${e.clientX + 14}px`; tip.style.top = `${e.clientY + 14}px`; }
 }
 
 function moveHeld(e) {
@@ -1454,7 +1737,7 @@ function moveHeld(e) {
   const { cable, i } = held;
   if (ray.ray.intersectPlane(dragPlane, hit)) held.pos.copy(hit).clamp(V(DESK.x0, 0.6, DESK.z0), V(DESK.x1, 0.6, DESK.z1));
   const ok = (p) => canPlug(cables, cable.ends[i], p) && reaches(cable, i, p);
-  held.snap = nearestPort(e, 40, ok);
+  held.snap = nearestPort(e, touchy ? 56 : 40, ok);
   // プロジェクターは机から離れていて端子が小さく見えるので、本体に重ねても挿せる
   if (!held.snap && pj.visible && ray.intersectObject(pj, true).length) held.snap = [...ports.values()].find((p) => p.device === 'projector' && ok(p)) ?? null;
   showTip(e, held.snap?.name ?? PLUG_NAME[cable.ends[i].connector]);
@@ -1470,13 +1753,57 @@ function hitPart(list) {
   return o;
 }
 
+// ---------- 指の操作 ----------
+// 1本目の指が機材を触る。2本目は視点だけ（開いて寄る・2本で横にずらす）
+const secondFinger = (e) => e.pointerType === 'touch' && e.isPrimary === false;
+let lastTap = { at: 0, x: 0, y: 0 };
+function doubleTap(e) {
+  const yes = e.timeStamp - lastTap.at < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+  lastTap = { at: yes ? 0 : e.timeStamp, x: e.clientX, y: e.clientY };
+  return yes;
+}
+/** 触った部品の名前を出す（マウスの重ね表示のかわり） */
+function touchName(e) {
+  const plug = nearestPlug(e);
+  const part = plug ? undefined : hitPart([...buttons, ...knobs]);
+  showTip(e, plug ? PLUG_NAME[plug.cable.ends[plug.i].connector] : part?.userData.tip ?? null);
+}
+const fingers = new Map();
+const middleX = () => [...fingers.values()].reduce((sum, p) => sum + p.x, 0) / fingers.size;
+renderer.domElement.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') fingers.set(e.pointerId, { x: e.clientX }); });
+addEventListener('pointermove', (e) => {
+  const finger = fingers.get(e.pointerId);
+  if (!finger) return;
+  const before = middleX();
+  finger.x = e.clientX;
+  if (fingers.size !== 2 || !controls.enabled) return;
+  fly = null;
+  // 指の下の机がついてくる速さ
+  const perPixel = 2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / innerHeight;
+  const dir = Math.sign(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).x) || 1;
+  slide(-dir * (middleX() - before) * perPixel);
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, (e) => fingers.delete(e.pointerId));
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault()); // 長押しのメニューを出さない
+
+const turnBar = document.getElementById('turn');
+turnBar.onclick = (e) => {
+  const d = e.target.dataset;
+  if (d.turn) turnChosen(Number(d.turn));
+};
+const statusButton = document.getElementById('info');
+statusButton.onclick = () => statusButton.classList.toggle('on', document.body.classList.toggle('show-status'));
+if (touchy) {
+  document.body.classList.add('touchy');
+}
+
 // OrbitControlsより先に受けて、機材の上では視点を回さない
 addEventListener('pointerdown', (e) => {
-  if (e.target !== renderer.domElement || e.button !== 0) return;
+  if (e.target !== renderer.domElement || e.button !== 0 || secondFinger(e)) return;
   lastPointer = e;
   aim(e);
-  if (moving?.fromCase) { controls.enabled = false; fly = null; dragTo(moving.item); return; }
-  if (onSuitcase() && (placing || !nearestPlug(e))) { controls.enabled = false; fly = null; click(500); openCase(); return; }
+  if (e.pointerType === 'touch') { if (doubleTap(e)) doubleAt(e); touchName(e); }
+  if (onSuitcase() && !nearestPlug(e)) { controls.enabled = false; fly = null; click(500); (placing ? closeCase : openCase)(); return; }
   if (!placing && binder.state.open && overBinder()) {
     controls.enabled = false;
     let mesh = ray.intersectObjects(takable())[0]?.object;
@@ -1486,20 +1813,23 @@ addEventListener('pointerdown', (e) => {
     if (page) { click(800); page.run(); }
     return;
   }
-  if (placing) {
-    chosen = itemAt();
-    showMark();
-    if (!chosen || !ray.ray.intersectPlane(deskPlane, hit)) return;
-    controls.enabled = false; fly = null; click(500);
-    moving = { item: chosen, from: where(chosen), dx: chosen.root.position.x - hit.x, dz: chosen.root.position.z - hit.z };
-    return;
+  if (placing) { // 棚を開いている間: 機材はつかんで動かす。端子の上ならケーブルが先
+    const item = itemAt(), onPlug = nearestPlug(e, touchy ? 24 : 18);
+    if (!onPlug && item && ray.ray.intersectPlane(deskPlane, hit)) {
+      chosen = item; showMark();
+      controls.enabled = false; fly = null; click(500);
+      moving = { item, from: where(item), dx: item.root.position.x - hit.x, dz: item.root.position.z - hit.z };
+      return;
+    }
+    if (!onPlug && pj.visible && ray.intersectObject(pj, true).length) { controls.enabled = false; fly = null; pjPull = true; showTip(e, '棚へドラッグでしまう'); return; }
+    if (!item) { chosen = null; showMark(); }
   }
   const plug = nearestPlug(e);
   if (plug) {
     controls.enabled = false; fly = null;
     const end = plug.cable.ends[plug.i];
     if (end.port) click(500);
-    held = { ...plug, pos: endPose(plug.cable, plug.i).pos.clone(), snap: null };
+    held = { ...plug, pos: endPose(plug.cable, plug.i).pos.clone(), snap: null, from: { x: e.clientX, y: e.clientY }, onCase: onSuitcase() };
     end.port = null;
     moveHeld(e);
     return;
@@ -1510,6 +1840,17 @@ addEventListener('pointerdown', (e) => {
     controls.enabled = false; fly = null; click(1600);
     ocDrag = { it: thing, dx: thing.x - p.x, dy: thing.y - p.y };
     doc.move(ocStage, thing, thing.x, thing.y);
+    return;
+  }
+  // テンポのつまみとジョグは、手で持って動かす
+  const slid = dvjs.find((u) => powered(u.id) && ray.intersectObject(u.m.slider, true).length);
+  if (slid) { controls.enabled = false; fly = null; dvjHand = { u: slid, slider: true }; return; }
+  const jog = !hitPart([...buttons, ...knobs]) && onJog();
+  if (jog) {
+    controls.enabled = false; fly = null; click(300);
+    const { u, p } = jog;
+    dvjHand = { u, angle: Math.atan2(p.z - JOG.z, p.x - JOG.x) };
+    u.dvj.touch = u.dvj.vinyl && Math.hypot(p.x - JOG.x, p.z - JOG.z) <= JOG.inner;
     return;
   }
   const onScreen = screenHit();
@@ -1563,12 +1904,14 @@ addEventListener('pointerdown', (e) => {
   b.userData.press?.();
 }, true);
 addEventListener('pointermove', (e) => {
+  if (secondFinger(e)) return;
   lastPointer = e;
   if (moving) {
-    aim(e);
+    aim(lifted(e));
     dragTo(moving.item);
     return;
   }
+  if (pjPull) { showTip(e, overShelf(e) ? '離すとしまう' : '棚へドラッグでしまう'); return; }
   if (e.target === renderer.domElement && !e.buttons && !held && !carried) {
     aim(e);
     if (onSuitcase() && (placing || !nearestPlug(e))) { renderer.domElement.style.cursor = 'pointer'; showTip(e, 'スーツケース（機材を出す・しまう）'); return; }
@@ -1584,17 +1927,14 @@ addEventListener('pointermove', (e) => {
       return;
     }
   }
-  if (placing) {
-    if (e.target === renderer.domElement) {
-      aim(e);
-      const over = itemAt();
-      renderer.domElement.style.cursor = over ? 'move' : '';
-      showTip(e, over?.name);
-    }
-    return;
+  if (placing && !e.buttons && !held && !carried && e.target === renderer.domElement) {
+    aim(e);
+    const over = nearestPlug(e, 18) ? null : itemAt();
+    if (over) { renderer.domElement.style.cursor = 'move'; showTip(e, `${over.name}（ドラッグで移動・棚へ戻すとしまう）`); return; }
   }
   if (held) { moveHeld(e); return; }
   if (carried) { aim(e); carry(); return; }
+  if (dvjHand) { aim(e); moveDvjHand(); return; }
   if (ocDrag) { aim(e); const p = ocPoint(); if (p) doc.move(ocStage, ocDrag.it, p.x + ocDrag.dx, p.y + ocDrag.dy); return; }
   if (padDown) { aim(e); const p = padAt(true); if (p) kpx.touch(kp, p.x, p.y, now); return; }
   if (screenHold?.hardware) {
@@ -1639,35 +1979,50 @@ addEventListener('pointermove', (e) => {
     showTip(e, `${doc.KINDS[small.kind].name}（ドラッグで並べる・ダブルクリックで回す）`);
     return;
   }
+  const over2 = !part && !plug && onJog();
+  if (over2) { renderer.domElement.style.cursor = 'grab'; showTip(e, `${over2.u.name}: ジョグ（上面でスクラッチ、外周で速さを微調整）`); return; }
   let over = part || plug ? null : ray.intersectObjects(takable())[0]?.object;
   while (over && !over.userData.id) over = over.parent;
   const page = part || plug || over ? null : binder.action(ray);
   renderer.domElement.style.cursor = plug || over ? 'grab' : part || page ? 'pointer' : '';
   showTip(e, port?.name ?? (plug ? PLUG_NAME[plug.cable.ends[plug.i].connector] : part?.tip ?? (over ? `ディスク「${DISCS.find((d) => d.id === over.userData.id).title}」` : page?.tip)));
 });
-addEventListener('dblclick', (e) => {
+// 指の2回たたきは自分で数える（iOSの dblclick はあてにしない）
+function doubleAt(e) {
   aim(e);
   const k = hitPart(knobs);
   if (k) { k.userData.knob.reset?.(); return; }
   const small = !placing && ocPick();
   if (small) doc.rotate(small, Math.PI / 8);
-});
+}
+addEventListener('dblclick', (e) => { if (e.target === renderer.domElement && lastPointer?.pointerType !== 'touch') doubleAt(e); });
 function release(e) {
+  if (secondFinger(e)) return;
+  if (e.pointerType === 'touch') showTip(e, null);
   dragging = false; turning = null; controls.enabled = true;
-  if (moving?.fromCase && e.target !== renderer.domElement) return;
   if (moving) {
     const done = moving; moving = null;
-    if (done.fromCase) { aim(e); putDown(done); } else settle(done.item, done.from);
+    if (done.fromCase && (e.type === 'pointercancel' || overShelf(e))) { moving = done; putBack(); }
+    else if (done.fromCase) { aim(e.pointerType === 'touch' ? { clientX: e.clientX, clientY: e.clientY - 40 } : e); putDown(done); }
+    else if (overShelf(e)) { moveItem(done.item, done.from); intoCase({ name: done.item.name, item: done.item }); }
+    else settle(done.item, done.from);
     showMark();
   }
+  if (pjPull) { pjPull = false; if (overShelf(e)) intoCase({ name: 'プロジェクター' }); }
   if (padDown) { padDown = false; kpx.lift(kp, now); }
   if (screenHold?.hold) act(soft, screenHold.act, false);
   screenHold = null;
   ocDrag = null;
+  if (dvjHand) dvjHand.u.dvj.touch = false;
+  dvjHand = null;
   if (pressed) { pressed.position.y += 0.05; pressed.userData.release?.(); pressed = null; }
   if (carried) dropDisc(e);
   if (!held) return;
   const { cable, i, snap } = held, end = cable.ends[i];
+  // スーツケースはプラグだらけなので、指で軽くたたいたら（動かさなければ）ふたの中身を開く
+  if (e.pointerType === 'touch' && held.onCase && Math.hypot(e.clientX - held.from.x, e.clientY - held.from.y) < 10) {
+    tidy(cable); held = null; showTip(e, null); click(500); (placing ? closeCase : openCase)(); return;
+  }
   if (snap) { end.port = snap.id; click(900); }
   else {
     const near = nearestPort(e, 30);
@@ -1694,10 +2049,10 @@ function updateStatus() {
     const text = !on ? (device === 'mixer' && isPowered(cables, ports, device) ? 'スイッチが切れている' : '電源がない') : !input ? '電源オン' : signalAt(input, false) ? '映っている' : '信号がない';
     return `<div class="${on && (!input || signalAt(input, false)) ? 'ok' : ''}">${name}: ${text}</div>`;
   };
-  const html = line('プロジェクター', 'projector', 'projector.in') + line('モニター', 'monitor', 'monitor.in') + line('ミキサー', 'mixer') + line('entrancer', 'kp', kp.video === 1 ? 'kp.in' : 'kp.in2') + line('書画カメラ', 'oc')
+  const html = line('プロジェクター', 'projector', 'projector.in') + line('モニター', 'monitor', 'monitor.in') + line('ミキサー', 'mixer') + line('entrancer', 'kp', kp.video === 1 ? 'kp.in' : 'kp.in2') + line('書画カメラ', 'oc') + line('P-10', 'p10') + dvjs.map((u) => line(u.name, u.id)).join('')
     + `<div class="${converting(cables, ports) ? 'ok' : ''}">PCの映像: ${converting(cables, ports) ? '変換している' : !powered('laptop') ? 'PCに電源がない' : !powered('conv') ? '変換器に電源がない' : 'VGAがつながっていない'}</div>`
     + `<div class="${linked() ? 'ok' : ''}">コンソール: ${linked() ? '接続中' : '未接続'}</div>`
-    + (loading ? `<div>搬入: 残り ${caseEntries().filter((c) => c.inside).length} 点</div>` : '');
+    + (loading ? `<div>搬入: 残り ${caseEntries().filter((c) => c.inside && !c.item?.prop).length} 点</div>` : '');
   const el = document.getElementById('status');
   if (el.dataset.html !== html) { el.innerHTML = el.dataset.html = html; }
 }
@@ -1718,7 +2073,8 @@ if (import.meta.env.DEV) {
     tbar: () => screenOf(gripPoint()),
     button: (tip) => screenOf([...buttons, ...knobs].find((b) => b.userData.tip.startsWith(tip)).getWorldPosition(V(0, 0, 0))),
     on: () => mixerSwitch,
-    deck: () => [...deckState],
+    deck: () => [...deckState], p10, dvjs, p10Cv,
+    on3d: (name, x, y, z) => screenOf(items.find((i) => i.name === name).root.localToWorld(V(x, y, z))),
     soft, hw, renderer, scene,
     pcPoint: (x, y) => screenOf(pcScreenMesh.localToWorld(V((x / SCREEN.w - 0.5) * pcLayout.laptop.screen[0] * MM, (0.5 - y / SCREEN.h) * pcLayout.laptop.screen[1] * MM, 0))),
     disc: (id) => screenOf(discs.find((m) => m.userData.id === id).position),
@@ -1752,12 +2108,12 @@ function resize() {
   composer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   // 縦長の画面でも机の左右が切れないようにする
-  camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(26)) * Math.max(1, 1.9 / camera.aspect)));
+  camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(26)) * Math.min(2.2, Math.max(1, 1.9 / camera.aspect))));
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
 resize();
-wireExample(); setLight('night'); setView('mixer'); // 開いたら、配線済みの本番から始まる
+applyExample('full'); setLight('night'); setView('mixer'); // 開いたら、配線済みの本番から始まる
 camera.position.copy(VIEWS.mixer.pos); controls.target.copy(VIEWS.mixer.target);
 
 // 小さい部品（ねじ、ボタン、端子の穴）の影は見えないので落とさない
@@ -1772,7 +2128,7 @@ let shadowUntil = 0, shadowAt = -Infinity; // 最初のコマで必ず描く
 const touched = () => { shadowUntil = now + 1.5; };
 for (const type of ['pointerdown', 'pointerup', 'keydown', 'click']) addEventListener(type, touched, true);
 function updateShadows(t) {
-  if (t > shadowUntil && !moving && !held && !carried && !ocDrag && t - shadowAt < 1) return;
+  if (t > shadowUntil && !moving && !held && !carried && !ocDrag && !dvjHand && t - shadowAt < 1) return;
   shadowAt = t; renderer.shadowMap.needsUpdate = true;
 }
 
@@ -1790,6 +2146,7 @@ renderer.setAnimationLoop((time) => {
     drawVideo(t);
     updateStatus();
     updateEntrancer(t);
+    dvjs.forEach((u) => updateDvj(u, t));
     projectorTex.needsUpdate = monitorTex.needsUpdate = pcScreenTex.needsUpdate = true; srcTex.forEach((s) => { s.needsUpdate = true; });
   }
   updatePanel(t);
@@ -1802,7 +2159,15 @@ renderer.setAnimationLoop((time) => {
   holdBinder(dt);
   moveByKeys(dt);
   if (powered('laptop')) updateSoft(soft, dt);
+  for (const u of dvjs) if (powered(u.id) && deckState[u.deck] === 'play') dvjx.update(u.dvj, dt);
+  if (powered('p10')) p10x.update(p10, dt, t, grabP10);
   updateDiscs(t);
+  turnBar.hidden = !(placing && chosen && !chosen.packed && !moving);
+  if (!turnBar.hidden) {
+    const at = screenOf(chosen.root.position.clone().setY(chosen.root.position.y + 1.2));
+    turnBar.style.left = `${THREE.MathUtils.clamp(at.x - 62, 8, innerWidth - 132)}px`;
+    turnBar.style.top = `${THREE.MathUtils.clamp(at.y - 56, 8, innerHeight - 200)}px`;
+  }
   [[mixLed, 'mixer'], [monLed, 'monitor'], [pjLed, 'projector']].forEach(([l, d]) => l.material.color.set(powered(d) ? '#5dff7a' : '#444'));
   glass.material.color.set(powered('projector') ? '#cfe4ff' : '#2a3038');
   if (fly) {

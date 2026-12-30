@@ -11,12 +11,15 @@ test('プレーヤーから外したディスクは、元のポケットか最�
   assert.equal(s.city, 'case2');
 });
 
-test('最初は2台に1枚ずつ入っていて、ケースに空きが2つある', () => {
+test('最初は4台に1枚ずつ入っていて、ケースに空きがある', () => {
   const s = createShelf();
   assert.equal(discAt(s, 'dvd1').id, 'geo');
   assert.equal(discAt(s, 'dvd2').id, 'city');
+  assert.equal(discAt(s, 'dvj1').id, 'tunnel');
+  assert.equal(discAt(s, 'dvj2').id, DISCS[3].id);
   assert.equal(discAt(s, 'case0'), null);
   assert.equal(discAt(s, 'case1'), null);
+  assert.equal(discAt(s, 'case2'), null);
   assert.equal(DISCS.length, 16);
 });
 
