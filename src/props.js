@@ -75,3 +75,13 @@ export function gaffaTape() {
   add(g, new THREE.BoxGeometry(2 * MM, 46 * MM, 16 * MM), std('#222225', 0.5, 0.05), 70 * MM, 24 * MM, 0);
   return g;
 }
+
+/** 緑の養生テープのロール。黒より細身で、つやのある薄いフィルム。同じ紙の芯 */
+export function yojoTape() {
+  const g = new THREE.Group();
+  const film = std('#2fae6e', 0.4, 0.05);
+  add(g, round([[42, 0], [55, 0], [57, 2], [57, 48], [55, 50], [42, 50]]), film);
+  add(g, round([[42, 50], [HOLE / MM, 49], [HOLE / MM, 1], [42, 0]]), std('#d9d3c4', 0.9, 0)); // 白い紙の芯
+  add(g, new THREE.BoxGeometry(1.5 * MM, 48 * MM, 18 * MM), std('#45c283', 0.35, 0.05), 57 * MM, 25 * MM, 0); // はがし口
+  return g;
+}

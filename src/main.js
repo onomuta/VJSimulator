@@ -17,7 +17,7 @@ import * as kpx from './entrancer.js';
 import * as doc from './document-camera.js';
 import { thumbnail } from './thumbnails.js';
 import { EXAMPLES } from './examples.js';
-import { heineken, redbull, oolongHigh, gaffaTape, HOLE } from './props.js';
+import { heineken, redbull, oolongHigh, gaffaTape, yojoTape, HOLE } from './props.js';
 import * as p10x from './p10.js';
 import * as dvjx from './dvj.js';
 import { buildP10, SIZE as P10_SIZE } from './p10-model.js';
@@ -1381,8 +1381,8 @@ buildStand();
 
 // ---------- 配置を変える ----------
 // このモードの間は、机の上の機材をつかんで置き直せる。Q・E で向きを変える
-// 飾り（飲み物と黒ガムテープ）。[名前, 形, 半径, x, z, 種類]。テープを先に並べる
-const props = [['黒ガムテープ', gaffaTape, 70, 4.25, 2.85, 'tape'], ['ハイネケン', heineken, 33, 4.25, 2.85, 'drink'], ['レッドブル', redbull, 27, -2.8, 2.8, 'drink'], ['ウーロンハイ', oolongHigh, 40, 6.1, 2.85, 'drink']]
+// 飾り（飲み物とテープ）。[名前, 形, 半径, x, z, 種類]。テープを先に並べる
+const props = [['黒ガムテープ', gaffaTape, 70, 4.25, 2.85, 'tape'], ['緑の養生テープ', yojoTape, 57, -5, 2.85, 'tape'], ['ハイネケン', heineken, 33, 4.25, 2.85, 'drink'], ['レッドブル', redbull, 27, -2.8, 2.8, 'drink'], ['ウーロンハイ', oolongHigh, 40, 6.1, 2.85, 'drink']]
   .map(([name, build, r, x, z, prop]) => { const root = group(x, 0, z); root.add(build()); return { name, root, w: 2 * r * MM, d: 2 * r * MM, prop }; });
 const items = [
   { name: 'ミキサー', root: mixer, w: 225 * MM, d: 295 * MM },
