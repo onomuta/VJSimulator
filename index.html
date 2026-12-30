@@ -7,9 +7,12 @@
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:"Helvetica Neue",Arial,"Hiragino Kaku Gothic ProN",sans-serif}
   canvas{display:block;touch-action:none}
-  #bar{position:fixed;left:12px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap}
+  #bar{position:fixed;left:12px;right:12px;bottom:12px;display:flex;gap:clamp(3px,.6vw,6px);pointer-events:none}
   button{font:700 13px inherit;padding:9px 13px;border:1px solid #666;background:#1c1c20;color:#ddd;border-radius:4px;cursor:pointer}
   button.on{background:#f2c500;border-color:#f2c500;color:#111}
+  /* 下のボタンは1段に収める。狭い画面では字と余白を詰める */
+  #bar button{pointer-events:auto;white-space:nowrap;font-size:clamp(9px,1.2vw,13px);padding:9px clamp(3px,.8vw,13px)}
+  @media (max-width:620px){#bar{flex-wrap:wrap}} /* スマホの幅では1段に入らない */
   #help{position:fixed;left:12px;top:12px;color:#fff;font-size:12px;background:#0008;padding:6px 10px;border-radius:4px}
   #status{position:fixed;left:12px;top:48px;color:#ddd;font-size:12px;line-height:1.7;background:#000a;padding:6px 10px;border-radius:4px;pointer-events:none}
   #status .ok{color:#7dff9d}
