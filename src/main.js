@@ -27,6 +27,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // 毎フレーム描くと重いので、動きがあるときだけ
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 document.body.prepend(renderer.domElement);
 
@@ -370,6 +371,7 @@ const setFader = (v) => { ms.fader = v; tbar.rotation.z = (0.5 - v) * 2 * swing;
 setFader(ms.fader);
 const gripPoint = () => tbar.localToWorld(V(0, layout.fader.lever, 0));
 
+let bpmShown;
 function updatePanel(t) {
   const power = powered('mixer');
   for (const b of buttons) {
@@ -388,12 +390,15 @@ function updatePanel(t) {
   const onBeat = (t - ms.syncAt) * ms.bpm / 60 % 1 < 0.25;
   syncButton.material.emissive.set(power && ms.sync && onBeat ? '#ff3b28' : '#000000');
   fadeLed.material.color.set(!power ? '#444' : !ms.fade ? '#5dff7a' : beatAt(ms, t) % 2 ? '#ff4a3d' : '#444');
+  const shown = power ? `${ms.bpm} ${onBeat}` : '';
+  powerSwitch.rotation.x = mixerSwitch ? 0.14 : -0.14;
+  if (shown === bpmShown) return;
+  bpmShown = shown;
   const g = ctx(bpmCv); g.fillStyle = '#1d0806'; g.fillRect(0, 0, 192, 96);
   if (power) {
     g.fillStyle = '#ff3b28'; g.font = 'italic bold 74px monospace'; g.textAlign = 'right'; g.fillText(String(ms.bpm), 166, 74);
     if (onBeat) { g.beginPath(); g.arc(178, 74, 6, 0, 7); g.fill(); }
   }
-  powerSwitch.rotation.x = mixerSwitch ? 0.14 : -0.14;
   bpmTex.needsUpdate = true;
 }
 
@@ -966,6 +971,8 @@ scene.add(hemi, sun, lamp, spill);
 function setLight(mode) {
   const day = mode === 'day';
   night = !day;
+  // 影を落とすのは点いている明かりだけ。消えた明かりの影は作られず、描画全体が失敗する
+  sun.castShadow = day; lamp.castShadow = !day; renderer.shadowMap.needsUpdate = true;
   hemi.intensity = day ? 0.9 : 0.12; sun.intensity = day ? 1.6 : 0; lamp.intensity = day ? 0 : 11; screenMats.forEach((m) => m.color.setScalar(day ? 1 : 1.9)); spill.intensity = day ? 0 : 260; djLamp.intensity = day ? 0 : 700;
   beam.userData.dark = !day;
   scene.environmentIntensity = day ? 0.55 : 0.12;
@@ -998,7 +1005,8 @@ document.getElementById('bar').onclick = (e) => {
 };
 addEventListener('keydown', (e) => {
   if (e.code !== 'Space') return;
-  e.preventDefault(); setView(camera.position.z > 0 ? 'back' : 'mixer');
+  e.preventDefault();
+  if (e.repeat) return; setView(camera.position.z > 0 ? 'back' : 'mixer');
 });
 
 // ---------- キーで左右移動とズーム ----------
@@ -1403,7 +1411,8 @@ function hitPart(list) {
 
 // OrbitControlsより先に受けて、機材の上では視点を回さない
 addEventListener('pointerdown', (e) => {
-  if (e.target !== renderer.domElement) return;
+  if (e.target !== renderer.domElement || e.button !== 0) return;
+  lastPointer = e;
   aim(e);
   if (moving?.fromCase) { controls.enabled = false; fly = null; dragTo(moving.item); return; }
   if (onSuitcase() && (placing || !nearestPlug(e))) { controls.enabled = false; fly = null; click(500); openCase(); return; }
@@ -1485,6 +1494,7 @@ addEventListener('pointerdown', (e) => {
   b.userData.press?.();
 }, true);
 addEventListener('pointermove', (e) => {
+  lastPointer = e;
   if (moving) {
     aim(e);
     dragTo(moving.item);
@@ -1594,6 +1604,9 @@ function release(e) {
 }
 addEventListener('pointerup', release);
 addEventListener('pointercancel', release);
+// 押したままウィンドウを離れると「離した」が届かないので、そこで離したことにする
+addEventListener('blur', () => { if (lastPointer) release(lastPointer); });
+let lastPointer = null;
 
 function updateStatus() {
   const line = (name, device, input) => {
@@ -1626,7 +1639,7 @@ if (import.meta.env.DEV) {
     button: (tip) => screenOf([...buttons, ...knobs].find((b) => b.userData.tip.startsWith(tip)).getWorldPosition(V(0, 0, 0))),
     on: () => mixerSwitch,
     deck: () => [...deckState],
-    soft, hw,
+    soft, hw, renderer, scene,
     pcPoint: (x, y) => screenOf(pcScreenMesh.localToWorld(V((x / SCREEN.w - 0.5) * pcLayout.laptop.screen[0] * MM, (0.5 - y / SCREEN.h) * pcLayout.laptop.screen[1] * MM, 0))),
     disc: (id) => screenOf(discs.find((m) => m.userData.id === id).position),
     place: (p) => screenOf(placeAt(p)),
@@ -1646,14 +1659,14 @@ const gear = [...items.map((i) => i.root), pj, suitcase];
 gear.forEach(addWear);
 
 // 本番（暗い）のときだけ、画面やランプの光をにじませる
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 2 }));
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.3, 1.35)); // にじむのは映像の明るい所だけ（照らされた面はにじませない）
 composer.addPass(new OutputPass());
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight);
-  composer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); // にじみの処理は重いので少し控える
+  composer.setPixelRatio(Math.min(devicePixelRatio, 1.25)); // にじみの処理は重いので少し控える
   composer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   // 縦長の画面でも机の左右が切れないようにする
@@ -1665,17 +1678,38 @@ resize();
 wireExample(); setLight('night'); setView('mixer'); // 開いたら、配線済みの本番から始まる
 camera.position.copy(VIEWS.mixer.pos); controls.target.copy(VIEWS.mixer.target);
 
-let lastT = 0;
+// 小さい部品（ねじ、ボタン、端子の穴）の影は見えないので落とさない
+scene.updateMatrixWorld(true);
+scene.traverse((o) => {
+  if (!o.isMesh || !o.castShadow) return;
+  o.geometry.computeBoundingSphere();
+  if (o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() < 0.14) o.castShadow = false;
+});
+// 操作した直後と、何かが動いている間は影を描き直す。それ以外は1秒に1回
+let shadowUntil = 0, shadowAt = -Infinity; // 最初のコマで必ず描く
+const touched = () => { shadowUntil = now + 1.5; };
+for (const type of ['pointerdown', 'pointerup', 'keydown', 'click']) addEventListener(type, touched, true);
+function updateShadows(t) {
+  if (t > shadowUntil && !moving && !held && !carried && t - shadowAt < 1) return;
+  shadowAt = t; renderer.shadowMap.needsUpdate = true;
+}
+
+let lastT = 0, videoAt = -1;
 renderer.setAnimationLoop((time) => {
   const t = time / 1000;
   now = t;
   cables.forEach(updateCable);
   updateRings();
-  drawVideo(t);
-  updateStatus();
+  // 映像はテレビ信号と同じ毎秒30コマ。画面の書き換えはこのときだけ
+  const videoFrame = t - videoAt >= 1 / 30 - 0.004;
+  if (videoFrame) {
+    videoAt = t;
+    drawVideo(t);
+    updateStatus();
+    updateEntrancer(t);
+    projectorTex.needsUpdate = monitorTex.needsUpdate = pcScreenTex.needsUpdate = true; srcTex.forEach((s) => { s.needsUpdate = true; });
+  }
   updatePanel(t);
-  updateEntrancer(t);
-  projectorTex.needsUpdate = monitorTex.needsUpdate = true; srcTex.forEach((s) => { s.needsUpdate = true; });
   players.forEach((d, i) => {
     const open = deckState[i] === 'open' ? -1.9 : 0;
     d.door.rotation.x += (open - d.door.rotation.x) * 0.18;
@@ -1686,7 +1720,6 @@ renderer.setAnimationLoop((time) => {
   moveByKeys(dt);
   if (powered('laptop')) updateSoft(soft, dt);
   updateDiscs(t);
-  pcScreenTex.needsUpdate = true;
   [[mixLed, 'mixer'], [monLed, 'monitor'], [pjLed, 'projector']].forEach(([l, d]) => l.material.color.set(powered(d) ? '#5dff7a' : '#444'));
   glass.material.color.set(powered('projector') ? '#cfe4ff' : '#2a3038');
   if (fly) {
@@ -1699,5 +1732,6 @@ renderer.setAnimationLoop((time) => {
   // 浮かせたバインダーと、スタンドに載せたPCは机に接していない
   shadows.get(items.find((i) => i.root === binder.root)).visible = lift < 0.05;
   shadows.get(laptopItem).visible = !mounted(laptopItem);
+  updateShadows(t);
   if (night) composer.render(); else renderer.render(scene, camera);
 });
