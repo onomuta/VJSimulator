@@ -13,6 +13,8 @@ import { loadPc, pcLayout, MM } from './pc.js';
 import { bounds, overlaps, keepOn } from './placement.js';
 import { woodTexture, floorTexture, wallTexture, brushedTexture, grainTexture, contactShadow } from './textures.js';
 import { addWear } from './wear.js';
+import * as kpx from './entrancer.js';
+import { buildEntrancer, SIZE as KP_SIZE } from './entrancer-model.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -57,8 +59,9 @@ const pcCv = { A: makeCanvas(), B: makeCanvas(), out: makeCanvas() }, convCv = m
 const pcScreen = Object.assign(document.createElement('canvas'), { width: SCREEN.w, height: SCREEN.h });
 const thumbs = CLIPS.map(() => makeCanvas());
 let thumbsAt = -1;
-let night = false, now = 0, mixerSwitch = true;
-const powered = (device) => isPowered(cables, ports, device) && (device !== 'mixer' || mixerSwitch);
+let night = false, now = 0, mixerSwitch = true, kpSwitch = true;
+const kp = kpx.createEntrancer(), kpVideo = kpx.createVideo(kp, makeCanvas);
+const powered = (device) => isPowered(cables, ports, device) && (device !== 'mixer' || mixerSwitch) && (device !== 'kp' || kpSwitch);
 const vm = createMixer(W, H), ms = vm.state;
 const ctx = (cv) => cv.getContext('2d');
 const fill = (cv, color) => { const g = ctx(cv); g.fillStyle = color; g.fillRect(0, 0, W, H); return g; };
@@ -98,6 +101,7 @@ function signalAt(inputId, forMixer) {
   if (out.device === 'laptop') return null;
   if (out.device === 'dvd1') return dvdCv[0];
   if (out.device === 'dvd2') return dvdCv[1];
+  if (out.device === 'kp') return powered('kp') ? kpVideo.canvas : null;
   if (!powered('mixer')) return null;
   if (out.id === 'mixer.preview') return forMixer ? loopPreview : preview;
   return forMixer ? loopProgram : program;
@@ -133,6 +137,11 @@ function drawPc(t) {
   }
 }
 
+function drawEntrancer(t, loop) {
+  if (!powered('kp')) return;
+  kpVideo.render(signalAt(kp.video === 1 ? 'kp.in' : 'kp.in2', loop), t);
+}
+
 function drawVideo(t) {
   drawPc(t);
   drawDisc(0, t); drawDisc(1, t);
@@ -141,11 +150,15 @@ function drawVideo(t) {
   ctx(lastProgram).drawImage(program, 0, 0); ctx(lastPreview).drawImage(preview, 0, 0);
   shrink(loopProgram, lastProgram); shrink(loopPreview, lastPreview);
 
+  // entrancer がミキサーの入力へ戻っているときは先に作る。そうでなければ、今のミキサーの絵を受けたいので後
+  const kpFirst = [1, 2, 3, 4].some((i) => source(cables, ports, `mixer.in${i}`)?.device === 'kp');
+  if (kpFirst) drawEntrancer(t, true);
   if (powered('mixer')) {
     const inputs = [1, 2, 3, 4].map((i) => signalAt(`mixer.in${i}`, true) ?? blank);
     vm.render(program, inputs, t);
     ctx(preview).drawImage(ms.preview === 'out' ? program : inputs[ms.preview - 1], 0, 0);
   } else { fill(program, '#000'); fill(preview, '#000'); }
+  if (!kpFirst) drawEntrancer(t, false);
 
   drawDisplay(projectorCv, 'projector', 'projector.in');
   drawDisplay(monitorCv, 'monitor', 'monitor.in');
@@ -429,7 +442,7 @@ const players = [dvd1, dvd2];
 
 // ---------- CDバインダーとディスク ----------
 const binder = createBinder(POCKETS.length);
-binder.root.position.set(-7.9, 0.01, 0.4); // 閉じた状態の中央
+binder.root.position.set(-11.2, 0.01, 0.4); // 閉じた状態の中央
 scene.add(binder.root);
 const discs = DISCS.map((d) => { const mesh = makeDisc(d.title, d.tint); mesh.userData.id = d.id; scene.add(mesh); return mesh; });
 let carried = null; // 持っているディスク
@@ -649,6 +662,105 @@ pcScreenMesh.castShadow = false;
   port(pc.console, -k.w * MM / 2 - 0.02, k.h * MM * 0.55, (k.usbY - k.d / 2) * MM, [-1, 0, 0], 'console.usb', 'usbb', 'usb', 'コンソールの USB（左側面）');
 }
 
+// ---------- KAOSS PAD entrancer ----------
+const kpm = buildEntrancer();
+const kpGroup = group(-8, 0, 0.5);
+kpGroup.add(kpm.root);
+for (const [id, role, name] of [['in', 'in', 'VIDEO IN（背面）'], ['out', 'out', 'VIDEO OUT（背面）'], ['in2', 'in', 'INPUT 2 VIDEO（前面）'], ['dc', 'power', 'DC 7V（背面）']]) {
+  addPort(kpGroup, ...kpm.ports[id], `kp.${id}`, id === 'dc' ? 'dc' : 'rca', role, `entrancer の ${name}`);
+}
+{
+  const on = (mesh, tip, press, lit, color = '#ff5f74') => {
+    mesh.userData = { tip: `entrancer: ${tip}`, press, lit, on: color, color: lit ? `#${mesh.material.color.getHexString()}` : undefined, power: () => powered('kp') };
+    buttons.push(mesh);
+  };
+  const when = (fn) => () => { if (powered('kp')) fn(); };
+  kpm.memory.forEach((m, i) => on(m, `PROGRAM MEMORY ${i + 1}（FUNCTION の後に押すと保存）`, when(() => {
+    const r = kpx.pressMemory(kp, i);
+    say({ stored: `メモリー ${i + 1} に保存`, empty: `メモリー ${i + 1} は空`, recalled: `メモリー ${i + 1}` }[r]);
+  }), () => !!kp.memory[i]));
+  on(kpm.keys.hold, 'HOLD（指を離しても効果を残す）', when(() => kpx.pressHold(kp)), () => kp.hold);
+  on(kpm.keys.func, 'FUNCTION（次の操作を保存・消去にする）', when(() => { kp.func = !kp.func; }), () => kp.func);
+  [kpm.keys.sample1, kpm.keys.sample2].forEach((m, i) => on(m, `SAMPLE ${i + 1}（FREEZE 中は静止画を取り込む）`, when(() => {
+    say({ sampled: `SAMPLE ${i + 1} に取り込んだ`, empty: 'レバーを MUTE/FREEZE にして取り込む', playing: `SAMPLE ${i + 1} を再生`, stopped: '入力に戻した' }[kpVideo.pressSample(i)]);
+  }), () => kp.stillOn === i, '#6dff5a'));
+  on(kpm.keys.rec, 'REC/STOP（映像を約6秒サンプル。プログラム94で再生）', when(() => say(kpVideo.pressRec(now) ? '録画中' : '録画した')), () => kp.clipRec, '#ff3b30');
+  on(kpm.tap, 'TAP/BPM（拍に合わせて叩く）', when(() => kpx.tapTempo(kp, now)));
+  on(kpm.motion, 'PAD MOTION（パッドの動きを録って繰り返す）', when(() => kpx.setLever(kp, 'motion', now)));
+  on(kpm.mute, 'MUTE/FREEZE（映像を静止）', when(() => kpx.setLever(kp, 'mute', now)));
+  kpm.select.userData = { tip: 'entrancer: CONTROL SELECT（AUDIO / COMBI / VIDEO）', press: () => {
+    kp.control = kpx.CONTROL[(kpx.CONTROL.indexOf(kp.control) + 1) % 3];
+    say(kp.control === 'audio' ? 'AUDIO（映像には効かない）' : kp.control.toUpperCase());
+  } };
+  buttons.push(kpm.select);
+  on(kpm.videoSelect, 'VIDEO SELECT（入力1 / 入力2）', () => { kp.video = 3 - kp.video; say(`入力 ${kp.video}`); });
+  on(kpm.standby, 'STANDBY（背面の電源スイッチ）', () => { kpSwitch = !kpSwitch; });
+
+  const dial = (body, tip, get, set, reset) => { body.userData = { tip: `entrancer: ${tip}`, knob: { group: body, get, set, reset } }; knobs.push(body); };
+  dial(kpm.knobs.program, 'PROGRAM/BPM（エフェクトを選ぶ）', () => kpx.programValue(kp), (v) => {
+    const before = kp.program; kpx.stepProgram(kp, v);
+    if (kp.program !== before) say(`${String(kp.program).padStart(2, '0')} ${kpx.PROGRAMS.find(([n]) => n === kp.program)[1]}`);
+  });
+  dial(kpm.knobs.balance, 'FX BALANCE（効果の深さ）', () => kp.balance, (v) => { kp.balance = v; }, () => { kp.balance = 1; });
+  dial(kpm.knobs.volume, 'LINE INPUT VOLUME（音は未実装）', () => kp.lineVolume, (v) => { kp.lineVolume = v; });
+}
+
+/** タッチパッドに当たった所（左→右、下→上で 0〜1）。clampInside なら外は端に寄せる */
+function padAt(clampInside = false) {
+  kpm.root.updateWorldMatrix(true, true);
+  let point = ray.intersectObject(kpm.pad)[0]?.point;
+  if (!point && clampInside) {
+    const y = kpm.pad.getWorldPosition(V(0, 0, 0)).y;
+    point = ray.ray.intersectPlane(new THREE.Plane(V(0, 1, 0), -y), V(0, 0, 0));
+  }
+  if (!point) return null;
+  const at = kpm.pad.worldToLocal(point.clone());
+  return { x: at.x / kpm.padSize.w + 0.5, y: at.y / kpm.padSize.d + 0.5 };
+}
+
+/** 緑の7セグ表示。右詰め3桁で、点は前の桁に付く */
+function drawDigits(g, text) {
+  const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+  const AT = { a: [4, 0, 26, 6], b: [30, 4, 6, 26], c: [30, 34, 6, 26], d: [4, 58, 26, 6], e: [0, 34, 6, 26], f: [0, 4, 6, 26], g: [4, 29, 26, 6] };
+  const digits = (text.match(/\d\.?/g) ?? []).slice(-3);
+  g.save(); g.transform(1, 0, -0.1, 1, 8, 0);
+  for (let i = 0; i < 3; i++) {
+    const c = digits[i - (3 - digits.length)], x = 18 + i * 52;
+    for (const [name, [dx, dy, w, h]] of Object.entries(AT)) { g.fillStyle = c && SEG[c[0]].includes(name) ? '#8cff3a' : '#10230f'; g.fillRect(x + dx, 13 + dy, w, h); }
+    g.fillStyle = c?.[1] ? '#8cff3a' : '#10230f'; g.fillRect(x + 39, 71, 6, 6);
+  }
+  g.restore();
+}
+
+function updateEntrancer(t) {
+  const on = powered('kp'), at = on ? kpx.position(kp, t) : null;
+  if (kp.touch) kpx.touch(kp, kp.touch.x, kp.touch.y, t); // 指を止めている間も、動きの記録は進む
+  // 画面は白く光る液晶。触れた所が色づく
+  const g = ctx(kpm.padCv), { width: w, height: h } = kpm.padCv;
+  g.fillStyle = on ? '#eef1f2' : '#8d897f'; g.fillRect(0, 0, w, h);
+  if (at) { // 指の位置とエフェクトで色が変わる
+    const x = at.x * w, y = (1 - at.y) * h, hue = (kp.program * 47 + at.x * 120 + at.y * 90) % 360;
+    const glow = g.createRadialGradient(x, y, 4, x, y, 130);
+    glow.addColorStop(0, `hsla(${hue},100%,55%,.95)`); glow.addColorStop(1, `hsla(${hue},100%,60%,.12)`);
+    g.fillStyle = glow; g.fillRect(0, 0, w, h);
+  }
+  kpm.padTex.needsUpdate = true;
+
+  const d = ctx(kpm.readout);
+  d.fillStyle = '#06100a'; d.fillRect(0, 0, 180, 90);
+  const shown = !on ? '' : t < kp.bpmUntil ? String(kp.bpm) : kp.touch ? `${1 + Math.round(kp.touch.x * 8)}.${1 + Math.round(kp.touch.y * 8)}` : String(kp.program).padStart(2, '0');
+  drawDigits(d, shown);
+  kpm.readoutTex.needsUpdate = true;
+
+  kpm.lever.rotation.x = kp.lever === 'motion' ? -0.5 : kp.lever === 'mute' ? 0.5 : 0;
+  kpm.selectLever.rotation.z = (1 - kpx.CONTROL.indexOf(kp.control)) * 0.5;
+  kpm.standby.rotation.x = kpSwitch ? 0.14 : -0.14;
+  kpm.videoSelect.position.z = KP_SIZE.d / 2 - (kp.video === 2 ? 0.07 : 0.04);
+  kpm.lamps.video2.material.color.set(on && kp.video === 2 && (signalAt('kp.in2', false) || t % 0.6 < 0.3) ? '#ff5a2a' : '#444');
+  kpm.lamps.peak.material.color.set('#444');
+}
+let padDown = false;
+
 // コンソール。つまみとスライダーは手元の位置を持ち、USBでつながっているときだけソフトに届く
 const hw = { fader: 0, total: 1, plugin: 0, speedA: 0.5, speedB: 0.5 };
 const linked = () => consoleReady(cables, ports);
@@ -738,7 +850,7 @@ function makePlug(connector) {
 const LOOK = { video: ['#17181a', 0.04, 30], power: ['#17181a', 0.05, 32], vga: ['#3a4a8a', 0.07, 24], usb: ['#cfc7b4', 0.035, 24] };
 function addCable(type, a, b, slot) {
   const [color, r, max] = LOOK[type];
-  const x = -6.4 + slot * 1.1;
+  const x = -6.5 + slot * 0.93;
   const rest = [V(x - 0.35, -0.25, 4.85), V(x + 0.35, -0.25, 6.0)]; // 使っていないときはスーツケースの中
   const ends = [a, b].map((connector, i) => ({ connector, port: null, rest: rest[i].clone(), home: rest[i], mesh: makePlug(connector) }));
   const mesh = add(scene, new THREE.BufferGeometry(), std(color, 0.45));
@@ -751,6 +863,8 @@ addCable('vga', 'vga', 'vga', 8);
 addCable('video', 'rca', 'rca', 9);
 addCable('usb', 'usbb', 'usba', 10);
 [11, 12].forEach((i) => addCable('power', 'dc', 'outlet', i));
+addCable('video', 'rca', 'rca', 13);
+addCable('power', 'dc', 'outlet', 14);
 
 let held = null; // { cable, i, pos, snap }
 const flat = (v) => V(v.x, 0, v.z).normalize();
@@ -820,10 +934,11 @@ function unplugAll() {
 }
 function wireExample() {
   unplugAll();
-  mixerSwitch = true;
-  [['dvd1.av', 'mixer.in1'], ['dvd2.av', 'mixer.in2'], ['mixer.out1', 'projector.in'], ['mixer.preview', 'monitor.in'], null,
+  mixerSwitch = kpSwitch = true;
+  [['dvd1.av', 'mixer.in1'], ['dvd2.av', 'mixer.in2'], ['mixer.out1', 'kp.in'], ['mixer.preview', 'monitor.in'], null,
     ['mixer.dc', 'tap.0'], ['monitor.ac', 'tap.1'], ['projector.ac', 'tap.2'],
-    ['laptop.vga', 'conv.rgbin'], ['conv.video', 'mixer.in3'], ['console.usb', 'laptop.usb'], ['conv.dc', 'tap.3'], ['laptop.ac', 'tap.4']]
+    ['laptop.vga', 'conv.rgbin'], ['conv.video', 'mixer.in3'], ['console.usb', 'laptop.usb'], ['conv.dc', 'tap.3'], ['laptop.ac', 'tap.4'],
+    ['kp.out', 'projector.in'], ['kp.dc', 'tap.5']]
     .forEach((pair, c) => pair?.forEach((id, i) => { cables[c].ends[i].port = id; }));
 }
 
@@ -967,6 +1082,7 @@ buildStand();
 // このモードの間は、机の上の機材をつかんで置き直せる。Q・E で向きを変える
 const items = [
   { name: 'ミキサー', root: mixer, w: 225 * MM, d: 295 * MM },
+  { name: 'entrancer', root: kpGroup, w: KP_SIZE.w, d: KP_SIZE.d },
   { name: 'DVD 1', root: dvd1.group, w: DW, d: DD },
   { name: 'DVD 2', root: dvd2.group, w: DW, d: DD },
   { name: 'モニター', root: mon, w: 3.4, d: 1.9, cz: -0.25 },
@@ -1111,7 +1227,7 @@ function stowProjector(on) {
     const ring = rings.get(port.id); ring.position.copy(port.pos);
   }
 }
-const DEVICE = { ミキサー: 'mixer', 'DVD 1': 'dvd1', 'DVD 2': 'dvd2', モニター: 'monitor', ノートPC: 'laptop', コンソール: 'console', 変換器: 'conv', 電源タップ: 'tap', プロジェクター: 'projector' };
+const DEVICE = { ミキサー: 'mixer', 'DVD 1': 'dvd1', 'DVD 2': 'dvd2', モニター: 'monitor', ノートPC: 'laptop', コンソール: 'console', 変換器: 'conv', 電源タップ: 'tap', プロジェクター: 'projector', entrancer: 'kp' };
 /** しまう機材に挿さっているケーブルを抜く（タップなら、そこに挿した電源も） */
 function unplugDevice(device) {
   for (const c of cables) {
@@ -1331,6 +1447,12 @@ addEventListener('pointerdown', (e) => {
     }
     return;
   }
+  const onPad = padAt();
+  if (onPad) {
+    controls.enabled = false; fly = null;
+    if (powered('kp')) { padDown = true; kpx.touch(kp, onPad.x, onPad.y, now); }
+    return;
+  }
   if (ray.intersectObject(slider, true).length) { screenHold = { hardware: true }; controls.enabled = false; return; }
   if (ray.intersectObject(tbar, true).length) { dragging = true; controls.enabled = false; return; }
   const k = hitPart(knobs);
@@ -1394,6 +1516,7 @@ addEventListener('pointermove', (e) => {
   }
   if (held) { moveHeld(e); return; }
   if (carried) { aim(e); carry(); return; }
+  if (padDown) { aim(e); const p = padAt(true); if (p) kpx.touch(kp, p.x, p.y, now); return; }
   if (screenHold?.hardware) {
     aim(e);
     if (!ray.ray.intersectPlane(sliderPlane, hit)) return;
@@ -1423,7 +1546,7 @@ addEventListener('pointermove', (e) => {
   if (e.target !== renderer.domElement || e.buttons) { showTip(e, null); return; }
   const port = nearestPort(e, 22), plug = nearestPlug(e);
   aim(e);
-  const part = hitPart([...buttons, ...knobs])?.userData ?? (ray.intersectObject(slider, true).length ? { tip: 'コンソール: A/B スライダー' } : undefined);
+  const part = hitPart([...buttons, ...knobs])?.userData ?? (padAt() ? { tip: 'entrancer: タッチパッド（なぞる）' } : (ray.intersectObject(slider, true).length ? { tip: 'コンソール: A/B スライダー' } : undefined));
   const onScreen = screenHit();
   if (onScreen?.area && powered('laptop')) {
     renderer.domElement.style.cursor = 'pointer';
@@ -1448,6 +1571,7 @@ function release(e) {
     if (done.fromCase) { aim(e); putDown(done); } else settle(done.item, done.from);
     showMark();
   }
+  if (padDown) { padDown = false; kpx.lift(kp, now); }
   if (screenHold?.hold) act(soft, screenHold.act, false);
   screenHold = null;
   if (pressed) { pressed.position.y += 0.05; pressed.userData.release?.(); pressed = null; }
@@ -1477,7 +1601,7 @@ function updateStatus() {
     const text = !on ? (device === 'mixer' && isPowered(cables, ports, device) ? 'スイッチが切れている' : '電源がない') : !input ? '電源オン' : signalAt(input, false) ? '映っている' : '信号がない';
     return `<div class="${on && (!input || signalAt(input, false)) ? 'ok' : ''}">${name}: ${text}</div>`;
   };
-  const html = line('プロジェクター', 'projector', 'projector.in') + line('モニター', 'monitor', 'monitor.in') + line('ミキサー', 'mixer')
+  const html = line('プロジェクター', 'projector', 'projector.in') + line('モニター', 'monitor', 'monitor.in') + line('ミキサー', 'mixer') + line('entrancer', 'kp', kp.video === 1 ? 'kp.in' : 'kp.in2')
     + `<div class="${converting(cables, ports) ? 'ok' : ''}">PCの映像: ${converting(cables, ports) ? '変換している' : !powered('laptop') ? 'PCに電源がない' : !powered('conv') ? '変換器に電源がない' : 'VGAがつながっていない'}</div>`
     + `<div class="${linked() ? 'ok' : ''}">コンソール: ${linked() ? '接続中' : '未接続'}</div>`
     + (loading ? `<div>搬入: 残り ${caseEntries().filter((c) => c.inside).length} 点</div>` : '');
@@ -1512,7 +1636,8 @@ if (import.meta.env.DEV) {
     where: (name) => items.find((i) => i.name === name).root.position.toArray(),
     overlapping: () => items.filter(blocked).map((i) => i.name),
     mounted: () => mounted(laptopItem),
-    mixer: ms,
+    mixer: ms, kp,
+    pad: (x, y) => screenOf(kpm.pad.localToWorld(V((x - 0.5) * kpm.padSize.w, (y - 0.5) * kpm.padSize.d, 0))),
   };
 }
 
@@ -1549,6 +1674,7 @@ renderer.setAnimationLoop((time) => {
   drawVideo(t);
   updateStatus();
   updatePanel(t);
+  updateEntrancer(t);
   projectorTex.needsUpdate = monitorTex.needsUpdate = true; srcTex.forEach((s) => { s.needsUpdate = true; });
   players.forEach((d, i) => {
     const open = deckState[i] === 'open' ? -1.9 : 0;
