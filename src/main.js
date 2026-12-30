@@ -16,6 +16,9 @@ import { addWear } from './wear.js';
 import * as kpx from './entrancer.js';
 import * as doc from './document-camera.js';
 import { thumbnail } from './thumbnails.js';
+import { buildCdj, buildDjm } from './dj-booth-model.js';
+import { buildTx1152, buildSub } from './speaker-model.js';
+import { buildVsp4, VSP, JACK_X, JACK_Y } from './vsp4-model.js';
 import { EXAMPLES } from './examples.js';
 import { heineken, redbull, oolongHigh, gaffaTape, yojoTape, HOLE } from './props.js';
 import * as p10x from './p10.js';
@@ -78,7 +81,7 @@ const p10 = p10x.createP10(), p10Cv = makeCanvas();
 // DVJ-1000 は2台。deck は、ディスクの入る場所の番号
 const dvjs = [1, 2].map((n) => ({ n, id: `dvj${n}`, name: `DVJ-1000 ${n}`, deck: n + 1, dvj: dvjx.createDvj(), cv: makeCanvas(), on: true }));
 let p10Switch = true;
-const SWITCH = { mixer: () => mixerSwitch, kp: () => kpSwitch, p10: () => p10Switch, dvj1: () => dvjs[0].on, dvj2: () => dvjs[1].on };
+const SWITCH = { vsp: () => vspOn, mixer: () => mixerSwitch, kp: () => kpSwitch, p10: () => p10Switch, dvj1: () => dvjs[0].on, dvj2: () => dvjs[1].on };
 const powered = (device) => isPowered(cables, ports, device) && (SWITCH[device]?.() ?? true);
 const vm = createMixer(W, H), ms = vm.state;
 const ctx = (cv) => cv.getContext('2d');
@@ -115,6 +118,8 @@ function signalAt(inputId, forMixer) {
   const out = source(cables, ports, inputId);
   if (!out) return null;
   if (out.role === 'phones') return noise;
+  // 分配器は入力をそのまま出す。自分の出力を入力へ戻したときは何も出ない
+  if (out.device === 'vsp') return powered('vsp') && source(cables, ports, 'vsp.in')?.device !== 'vsp' ? signalAt('vsp.in', forMixer) : null;
   if (out.device === 'conv') return converting(cables, ports) ? convCv : null;
   if (out.device === 'laptop') return null;
   if (out.device === 'dvd1') return dvdCv[0];
@@ -131,7 +136,7 @@ function signalAt(inputId, forMixer) {
 
 function drawDisplay(cv, device, inputId) {
   if (!powered(device)) {
-    fill(cv, device === 'projector' ? (night ? '#141416' : '#cbcbc6') : '#0b0d0c');
+    fill(cv, device.startsWith('projector') ? (night ? '#141416' : '#cbcbc6') : '#0b0d0c');
     return;
   }
   const sig = signalAt(inputId, false);
@@ -185,7 +190,7 @@ function drawVideo(t) {
   } else { fill(program, '#000'); fill(preview, '#000'); }
   if (!kpFirst) drawEntrancer(t, false);
 
-  drawDisplay(projectorCv, 'projector', 'projector.in');
+  for (const p of projectors) if (p.root.visible) drawDisplay(p.cv, p.device, `${p.device}.in`);
   drawDisplay(monitorCv, 'monitor', 'monitor.in');
 }
 const projectorTex = videoTex(projectorCv), monitorTex = videoTex(monitorCv);
@@ -272,30 +277,22 @@ for (const cx of [TABLE.x - TABLE.w, TABLE.x]) {
   box(scene, TABLE.w - 0.04, 0.3, TABLE.d, M.wood, cx, -0.15, TABLE.z);
   for (const x of [cx - TABLE.w / 2 + 0.5, cx + TABLE.w / 2 - 0.5]) for (const z of [DESK.z0 + 0.5, DESK.z1 - 0.5]) box(scene, 0.3, -FLOOR - 0.3, 0.3, M.dark, x, (FLOOR - 0.3) / 2, z);
 }
-box(scene, SCREEN_AT.w + 1.4, SCREEN_AT.h + 1.4, 0.2, std('#f4f4f0', 0.9), SCREEN_AT.x, SCREEN_AT.y, WALL_Z + 0.4);
-screenPlane(scene, SCREEN_AT.w, SCREEN_AT.h, projectorTex, SCREEN_AT.x, SCREEN_AT.y, WALL_Z + 0.55);
 
-// DJブース（操作はできない）。机、ターンテーブル2台、ミキサー、両脇のスピーカー
+// DJブース（操作はできない）。机、CDJ-2000NXS2 2台、DJM-900NXS2、両脇のスピーカー（TX1152とサブ）
 const dj = group(SCREEN_AT.x, FLOOR, -74);
 box(dj, 30, 0.5, 10, M.black, 0, 14.25, 0);
 box(dj, 29.4, 14, 0.4, std('#141318', 0.95), 0, 7, 4.6);
 for (const x of [-14.5, 14.5]) box(dj, 0.5, 14, 9, M.dark, x, 7, 0);
-const platters = [-8.5, 8.5].map((x) => {
-  box(dj, 7.4, 0.9, 5.8, M.silver, x, 14.95, -0.5, 0.2);
-  const platter = new THREE.Group(); platter.position.set(x - 0.8, 15.45, -0.5); dj.add(platter);
-  cyl(platter, 2.5, 0.2, M.black, 0, 0.1, 0); cyl(platter, 0.8, 0.22, std('#d8433a', 0.5), 0, 0.12, 0);
-  box(platter, 1.4, 0.02, 0.18, M.cream, 0, 0.24, 0, 0.005);
-  const arm = box(dj, 0.18, 0.18, 3.6, M.chrome, x + 2.6, 15.8, -0.9); arm.rotation.y = 0.35;
-  return platter;
+// DJはフロア（手前）を向いて立つので、機材の手前側は奥を向く
+const platters = [-5.45, 5.45].map((x, i) => {
+  const cdj = buildCdj(i ? 1 : 2); cdj.root.position.set(x, 14.5, 0); cdj.root.rotation.y = Math.PI; dj.add(cdj.root);
+  return cdj.mark;
 });
-box(dj, 5.2, 1.1, 6.2, M.dark, 0, 15.05, -0.5, 0.2);
-for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) cyl(dj, 0.22, 0.35, M.chrome, -1.6 + i * 1.6, 15.75, -2.6 + j * 0.9);
-box(dj, 2.6, 0.2, 0.35, M.chrome, 0, 15.7, 1.6);
+const djm = buildDjm(); djm.root.position.set(0, 14.5, 0); djm.root.rotation.y = Math.PI; dj.add(djm.root);
+// スピーカーはサブウーファーの上に TX1152。少し内側へ向ける
 for (const x of [-25, 25]) {
-  for (const [y, h] of [[6, 12], [18, 12]]) {
-    box(dj, 10, h - 0.2, 8, M.black, x, y, -2, 0.4);
-    for (const [dy, r] of [[-2.2, 3], [3, 1.4]]) { const cone = cyl(dj, r, 0.3, M.dark, x, y + dy, 2.1); cone.rotation.x = Math.PI / 2; }
-  }
+  const stack = new THREE.Group(); stack.position.set(x, 0, -1); stack.rotation.y = x < 0 ? 0.14 : -0.14; dj.add(stack);
+  const sub = buildSub(), top = buildTx1152(); top.position.y = 700 * MM; stack.add(sub, top);
 }
 const djLamp = new THREE.SpotLight('#ff7ad0', 0, 70, 0.7, 0.8, 1.1);
 djLamp.position.set(SCREEN_AT.x - 14, FLOOR + 46, -60); djLamp.target.position.set(SCREEN_AT.x, FLOOR + 14, -76);
@@ -597,35 +594,61 @@ const monLed = led(monBody, 1.45, 0.14, monLayout.frontT + 0.005);
 // ---------- プロジェクター ----------
 // 幅327×奥行246×高さ86mm。レンズはスクリーン側の面、端子は反対の背面
 // 机には置かず、机の奥（フロア側）の専用スタンドに載せる
-const PJ_AT = { x: -6.9, y: 1.2, z: -10 };
-const pj = group(PJ_AT.x, PJ_AT.y, PJ_AT.z, -Math.atan((SCREEN_AT.x - PJ_AT.x) / (PJ_AT.z - WALL_Z)));
-{
-  const stand = group(PJ_AT.x, FLOOR, PJ_AT.z, pj.rotation.y), h = PJ_AT.y - FLOOR;
-  box(stand, 4.6, 0.3, 3.4, M.dark, 0, h - 0.15, 0, 0.08);
-  cyl(stand, 0.32, h - 0.6, M.chrome, 0, h / 2, 0);
+// 2台目と3台目は棚にしまってある。出すとスタンドと、左右の小さいスクリーンが現れる
+const SIDE = { w: 36, h: 27 };
+const projectors = [
+  { x: -6.9, screen: SCREEN_AT }, { x: -17, screen: { x: -48, y: 24, ...SIDE } }, { x: 8, screen: { x: 52, y: 24, ...SIDE } },
+].map(({ x, screen }, n) => {
+  const at = { x, y: 1.2, z: -10 }, device = n ? `projector${n + 1}` : 'projector', name = n ? `プロジェクター ${n + 1}` : 'プロジェクター';
+  const ry = -Math.atan((screen.x - at.x) / (at.z - WALL_Z));
+  const root = group(at.x, at.y, at.z, ry), stand = group(at.x, FLOOR, at.z, ry), h0 = at.y - FLOOR;
+  box(stand, 4.6, 0.3, 3.4, M.dark, 0, h0 - 0.15, 0, 0.08);
+  cyl(stand, 0.32, h0 - 0.6, M.chrome, 0, h0 / 2, 0);
   cyl(stand, 2.4, 0.3, M.black, 0, 0.15, 0);
-}
-let glass; // レンズ。電源が入ると光る
-{
+  const cv = n ? makeCanvas() : projectorCv, tex = n ? videoTex(cv) : projectorTex;
+  const wall = group(screen.x, screen.y, WALL_Z);
+  box(wall, screen.w + 1.4, screen.h + 1.4, 0.2, std('#f4f4f0', 0.9), 0, 0, 0.4);
+  screenPlane(wall, screen.w, screen.h, tex, 0, 0, 0.55);
   const w = 327 * MM, d = 246 * MM, h = 86 * MM, foot = 0.08, top = foot + h;
-  box(pj, w, h, d, M.cream, 0, foot + h / 2, 0, 0.28);
-  for (const x of [-1, 1]) for (const z of [-1, 1]) cyl(pj, 0.14, foot, M.black, x * (w / 2 - 0.4), foot / 2, z * (d / 2 - 0.4));
-  const ring = cyl(pj, 0.56, 0.22, M.silver, 1.35, foot + h / 2, -d / 2 - 0.05); ring.rotation.x = Math.PI / 2;
-  const lens = cyl(pj, 0.44, 0.3, M.black, 1.35, foot + h / 2, -d / 2 - 0.08); lens.rotation.x = Math.PI / 2;
-  glass = add(pj, new THREE.CircleGeometry(0.34, 40), new THREE.MeshStandardMaterial({ color: '#27364f', roughness: 0.05, metalness: 0.9 }), 1.35, foot + h / 2, -d / 2 - 0.235);
+  box(root, w, h, d, M.cream, 0, foot + h / 2, 0, 0.28);
+  for (const x of [-1, 1]) for (const z of [-1, 1]) cyl(root, 0.14, foot, M.black, x * (w / 2 - 0.4), foot / 2, z * (d / 2 - 0.4));
+  const ring = cyl(root, 0.56, 0.22, M.silver, 1.35, foot + h / 2, -d / 2 - 0.05); ring.rotation.x = Math.PI / 2;
+  const lens = cyl(root, 0.44, 0.3, M.black, 1.35, foot + h / 2, -d / 2 - 0.08); lens.rotation.x = Math.PI / 2;
+  const glass = add(root, new THREE.CircleGeometry(0.34, 40), new THREE.MeshStandardMaterial({ color: '#27364f', roughness: 0.05, metalness: 0.9 }), 1.35, foot + h / 2, -d / 2 - 0.235);
   glass.rotation.y = Math.PI;
-  for (let i = 0; i < 12; i++) box(pj, 0.03, h * 0.55, 0.07, M.dark, w / 2 - 0.005, foot + h / 2, -1.2 + i * 0.2, 0.008);
-  for (let i = 0; i < 12; i++) box(pj, 0.03, h * 0.55, 0.07, M.dark, -w / 2 + 0.005, foot + h / 2, -1.2 + i * 0.2, 0.008);
-  box(pj, 1.9, 0.03, 1.2, M.silver, -1.2, top, 0.85, 0.01);
-  for (const [x, z] of [[-1.85, 0.85], [-1.45, 0.62], [-1.45, 1.08], [-1.05, 0.85]]) cyl(pj, 0.13, 0.05, M.dark, x, top + 0.03, z);
-  cyl(pj, 0.16, 0.06, std('#3a8f5a', 0.4), -0.55, top + 0.03, 0.85);
-  const zoom = cyl(pj, 0.3, 0.12, M.dark, 1.35, top - 0.01, -d / 2 + 0.55); zoom.scale.z = 0.45;
-  onTop(pj, 'PROJECTOR', 1.8, 0.28, 0.5, top, 0.2);
-  const rear = new THREE.Group(); rear.rotation.y = Math.PI; pj.add(rear); // 背面（VJ側）。jack は -z 向きなので回して使う
-  jack(rear, -0.3, 0.6, -d / 2, 'projector.in', 'rca', 'in', 'プロジェクターの VIDEO IN').offDesk = true;
-  jack(rear, -1.6, 0.6, -d / 2, 'projector.ac', 'dc', 'power', 'プロジェクターの AC IN').offDesk = true;
+  for (let i = 0; i < 12; i++) box(root, 0.03, h * 0.55, 0.07, M.dark, w / 2 - 0.005, foot + h / 2, -1.2 + i * 0.2, 0.008);
+  for (let i = 0; i < 12; i++) box(root, 0.03, h * 0.55, 0.07, M.dark, -w / 2 + 0.005, foot + h / 2, -1.2 + i * 0.2, 0.008);
+  box(root, 1.9, 0.03, 1.2, M.silver, -1.2, top, 0.85, 0.01);
+  for (const [x, z] of [[-1.85, 0.85], [-1.45, 0.62], [-1.45, 1.08], [-1.05, 0.85]]) cyl(root, 0.13, 0.05, M.dark, x, top + 0.03, z);
+  cyl(root, 0.16, 0.06, std('#3a8f5a', 0.4), -0.55, top + 0.03, 0.85);
+  const zoom = cyl(root, 0.3, 0.12, M.dark, 1.35, top - 0.01, -d / 2 + 0.55); zoom.scale.z = 0.45;
+  onTop(root, n ? `PROJECTOR ${n + 1}` : 'PROJECTOR', 1.8, 0.28, 0.5, top, 0.2);
+  const rear = new THREE.Group(); rear.rotation.y = Math.PI; root.add(rear); // 背面（VJ側）。jack は -z 向きなので回して使う
+  jack(rear, -0.3, 0.6, -d / 2, `${device}.in`, 'rca', 'in', `${name}の VIDEO IN`, '#222', 'VIDEO IN').offDesk = true;
+  jack(rear, -1.6, 0.6, -d / 2, `${device}.ac`, 'dc', 'power', `${name}の AC IN`, '#222', 'AC IN').offDesk = true;
+  const lamp = led(root, -2.2, h + 0.08, 1.5);
+  // 暗くすると見える、レンズからスクリーンまでの光の筋
+  root.updateWorldMatrix(true, false);
+  const from = root.localToWorld(new THREE.Vector3(1.35, 0.08 + 43 * MM, -123 * MM - 0.3));
+  const corner = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(screen.x + x * screen.w / 2, screen.y + y * screen.h / 2, WALL_Z + 0.6));
+  const geo = new THREE.BufferGeometry().setFromPoints(corner.flatMap((c, i) => [from, c, corner[(i + 1) % 4]]));
+  const beam = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#9fb4ff', transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  scene.add(beam);
+  return { n, name, device, extra: n > 0, root, stand, wall, cv, tex, glass, lamp, beam, y: at.y };
+});
+const onProjector = () => projectors.find((p) => p.root.visible && ray.intersectObject(p.root, true).length);
+
+// ---------- AV4分配器（マスプロ VSP4） ----------
+// 映像入力1系統を4系統に分ける。前面の POWER で入り切り
+let vspOn = true;
+const vspm = buildVsp4(), vspGroup = group(-39.5, 0, -1.5);
+vspGroup.add(vspm.root);
+vspm.button.userData = { tip: 'POWER（分配器の電源）', press: () => { vspOn = !vspOn; say(vspOn ? '分配器 オン' : '分配器 オフ'); } };
+{
+  const rear = new THREE.Group(); vspGroup.add(rear);
+  ['IN', 'OUT 1', 'OUT 2', 'OUT 3', 'OUT 4'].forEach((t, i) => jack(rear, JACK_X[i], JACK_Y, -VSP.d / 2, i ? `vsp.out${i}` : 'vsp.in', 'rca', i ? 'out' : 'in', `分配器の ${i ? `VIDEO OUT ${i}` : 'VIDEO IN'}`, '#d8c48a', t));
+  jack(rear, -74 * MM, 16 * MM, -VSP.d / 2, 'vsp.ac', 'dc', 'power', '分配器の電源コード', '#d8c48a', 'AC');
 }
-const pjLed = led(pj, -2.2, 86 * MM + 0.08, 1.5);
 
 // ---------- 電源タップ ----------
 // ELECOM T-WRM3810LG/RS の寸法図どおり。395×43.5×26mm、抜け止めの3ピンが8個（4個ずつ、間隔40mm）
@@ -665,16 +688,6 @@ for (const [strip, id, title] of [[tap, 'tap', '電源タップ'], [tap2, 'tap2'
   }
   const boot = cyl(tap, 0.13, 0.3, body, w / 2 + 0.12, 0.17, 0); boot.rotation.z = Math.PI / 2;
 }
-
-// 暗くすると見える、レンズからスクリーンまでの光の筋
-pj.updateWorldMatrix(true, false);
-const beam = (() => {
-  const from = pj.localToWorld(new THREE.Vector3(1.35, 0.08 + 43 * MM, -123 * MM - 0.3));
-  const corner = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(SCREEN_AT.x + x * SCREEN_AT.w / 2, SCREEN_AT.y + y * SCREEN_AT.h / 2, WALL_Z + 0.6));
-  const geo = new THREE.BufferGeometry().setFromPoints(corner.flatMap((c, i) => [from, c, corner[(i + 1) % 4]]));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#9fb4ff', transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-  scene.add(mesh); return mesh;
-})();
 
 // 1mの太いコード。机の奥の縁から下へ垂らす
 const cord = add(scene, new THREE.BufferGeometry(), std('#8d9194', 0.5)), cord2 = add(scene, new THREE.BufferGeometry(), cord.material);
@@ -1110,7 +1123,7 @@ function makePlug(connector) {
 const LOOK = { video: ['#17181a', 0.04, 36], power: ['#17181a', 0.05, 38], vga: ['#3a4a8a', 0.07, 24], usb: ['#cfc7b4', 0.035, 24] };
 function addCable(type, a, b, slot) {
   const [color, r, max] = LOOK[type];
-  const x = -6.5 + slot * 0.5; // 全部がスーツケースの幅に収まる間隔
+  const x = -6.6 + slot * 0.42; // 全部がスーツケースの幅に収まる間隔
   const rest = [V(x - 0.35, -0.25, 4.85), V(x + 0.35, -0.25, 6.0)]; // 使っていないときはスーツケースの中
   const ends = [a, b].map((connector, i) => ({ connector, port: null, rest: rest[i].clone(), home: rest[i], mesh: makePlug(connector) }));
   const mesh = add(scene, new THREE.BufferGeometry(), std(color, 0.45));
@@ -1130,6 +1143,8 @@ addCable('power', 'dc', 'outlet', 16);
 [17, 18, 19, 20, 21].forEach((i) => addCable('video', 'rca', 'rca', i)); // 予備のRCA
 [22, 23].forEach((i) => addCable('video', 'rca', 'rca', i));
 [24, 25, 26].forEach((i) => addCable('power', 'dc', 'outlet', i));
+[27, 28, 29].forEach((i) => addCable('video', 'rca', 'rca', i)); // 分配器とプロジェクターを足すぶん
+[30, 31, 32].forEach((i) => addCable('power', 'dc', 'outlet', i));
 
 let held = null; // { cable, i, pos, snap }
 const flat = (v) => V(v.x, 0, v.z).normalize();
@@ -1197,7 +1212,7 @@ function tidy(cable) {
 function unplugAll() {
   for (const c of cables) for (const e of c.ends) { e.port = null; e.rest.copy(e.home); }
 }
-/** お手本: 機材を出して並べ、配線する */
+/** プリセット: 機材を出して並べ、配線する */
 function applyExample(key) {
   const example = EXAMPLES[key];
   unpackAll(); unplugAll();
@@ -1227,6 +1242,50 @@ function applyExample(key) {
   }
 }
 
+/** プロジェクターを3台にする。分配器も出して、1台目に入っていた映像を3台に分ける */
+function addProjectors() {
+  for (const item of items) {
+    if (!item.packed || !['分配器 VSP4', '電源タップ 2'].includes(item.name)) continue;
+    takeOut(item);
+    if (cordOf(item.root)) cordOf(item.root).visible = true;
+    moveItem(item, item.home);
+  }
+  projectors.forEach((p) => { if (!p.root.visible) stowProjector(p, false); });
+  vspOn = true;
+  const cableAt = (id) => cables.find((c) => c.ends.some((e) => e.port === id));
+  const unplug = (c) => c?.ends.forEach((e) => { e.port = null; e.rest.copy(e.home); });
+  const wire = (a, b) => {
+    const pair = [a, b];
+    const cable = cables.find((c) => c.ends.every((e, i) => !e.port && e.connector === ports.get(pair[i]).connector));
+    if (cable) pair.forEach((id, i) => { cable.ends[i].port = id; });
+    return !!cable;
+  };
+  // 1台目に直接つないでいた映像は、分配器の入力へ付け替える
+  const direct = cableAt('projector.in'), from = direct?.ends.find((e) => e.port !== 'projector.in')?.port;
+  if (from && !from.startsWith('vsp.')) {
+    unplug(direct);
+    unplug(cableAt('vsp.in'));
+    wire(from, 'vsp.in');
+  }
+  const mixerOnDesk = !items.find((i) => i.name === 'ミキサー').packed;
+  if (!cableAt('vsp.in') && mixerOnDesk && !cableAt('mixer.out1')) wire('mixer.out1', 'vsp.in');
+  let short = false;
+  projectors.forEach((p, i) => {
+    const input = `${p.device}.in`, out = `vsp.out${i + 1}`;
+    if (cableAt(input)?.ends.some((e) => e.port === out)) return;
+    unplug(cableAt(input)); unplug(cableAt(out));
+    short = !wire(out, input) || short;
+  });
+  // 電源は空いているコンセントから
+  for (const id of ['vsp.ac', ...projectors.map((p) => `${p.device}.ac`)]) {
+    if (cableAt(id)) continue;
+    const outlet = [...ports.keys()].find((k) => /^tap2?\.\d/.test(k) && !cableAt(k)
+      && !items.find((i) => i.name === (k.startsWith('tap2') ? '電源タップ 2' : '電源タップ')).packed);
+    short = !outlet || !wire(id, outlet) || short;
+  }
+  say(short ? 'ケーブルかコンセントが足りず、一部はつないでいない' : 'プロジェクター3台と分配器をつないだ');
+}
+
 // ---------- 音 ----------
 
 // ---------- 照明 ----------
@@ -1246,7 +1305,7 @@ function setLight(mode) {
   // 影を落とすのは点いている明かりだけ。消えた明かりの影は作られず、描画全体が失敗する
   sun.castShadow = day; lamp.castShadow = !day; renderer.shadowMap.needsUpdate = true;
   hemi.intensity = day ? 0.9 : 0.12; sun.intensity = day ? 1.6 : 0; lamp.intensity = day ? 0 : 11; screenMats.forEach((m) => m.color.setScalar(day ? 1 : 1.9)); spill.intensity = day ? 0 : 260; djLamp.intensity = day ? 0 : 700;
-  beam.userData.dark = !day;
+  for (const p of projectors) p.beam.userData.dark = !day;
   scene.environmentIntensity = day ? 0.55 : 0.12;
   scene.background = new THREE.Color(day ? '#bdb6a6' : '#07060a');
   // 1つのボタンで切り替える。字は今の状態、明るいときは黄色
@@ -1390,6 +1449,7 @@ const items = [
   ...dvjs.map((u) => ({ name: u.name, root: u.group, w: DVJ_SIZE.w, d: DVJ_SIZE.d + 1, cz: 0.1 })), // 出てきたディスクと放熱フィンのぶん
   { name: 'DVDバインダー', root: binder.root, w: BINDER_CLOSED.w, d: BINDER_CLOSED.d },
   { name: '書画カメラ', root: ocGroup, w: 10.2, d: 300 * MM, cz: 15 * MM }, // 確認モニターと置き場の箱まで含む
+  { name: '分配器 VSP4', root: vspGroup, w: VSP.w, d: VSP.d + 0.3, extra: true }, // 搬入の完了には要らない
   ...props,
 ];
 const footprint = (i) => ({ x: i.root.position.x, z: i.root.position.z, ry: i.root.rotation.y, w: i.w, d: i.d, cz: i.cz });
@@ -1512,7 +1572,6 @@ for (const x of [-BENCH.w / 2 + 0.5, BENCH.w / 2 - 0.5]) box(bench, 0.3, BENCH.t
 const HIDDEN_Y = -500; // しまった機材は、ずっと下に置いて触れないようにする
 let loading = false;
 for (const i of items) i.y ??= i.root.position.y;
-const pjY = pj.position.y;
 
 // 開いたスーツケース（アルミの外装に黒いウレタン）。ふたは手前に垂らして、机の邪魔にしない
 const suitcase = group(BENCH.x, BENCH.top, BENCH.z);
@@ -1537,15 +1596,16 @@ function stow(item) {
 function takeOut(item) {
   item.packed = false; item.root.visible = true; item.root.position.y = item.y;
 }
-function stowProjector(on) {
-  pj.visible = !on; pj.position.y = on ? HIDDEN_Y : pjY;
+function stowProjector(p, on) {
+  p.root.visible = !on; p.root.position.y = on ? HIDDEN_Y : p.y;
+  if (p.extra) p.stand.visible = p.wall.visible = !on; // 1台目のスタンドとスクリーンは常設
   for (const port of ports.values()) {
-    if (port.device !== 'projector') continue;
+    if (port.device !== p.device) continue;
     placePort(port);
     const ring = rings.get(port.id); ring.position.copy(port.pos);
   }
 }
-const DEVICE = { 'P-10': 'p10', 'DVJ-1000 1': 'dvj1', 'DVJ-1000 2': 'dvj2', '電源タップ 2': 'tap2', 書画カメラ: 'oc', ミキサー: 'mixer', 'DVD 1': 'dvd1', 'DVD 2': 'dvd2', モニター: 'monitor', ノートPC: 'laptop', コンソール: 'console', 変換器: 'conv', 電源タップ: 'tap', プロジェクター: 'projector', entrancer: 'kp' };
+const DEVICE = { 'P-10': 'p10', 'DVJ-1000 1': 'dvj1', 'DVJ-1000 2': 'dvj2', '電源タップ 2': 'tap2', 書画カメラ: 'oc', ミキサー: 'mixer', 'DVD 1': 'dvd1', 'DVD 2': 'dvd2', モニター: 'monitor', ノートPC: 'laptop', コンソール: 'console', 変換器: 'conv', 電源タップ: 'tap', プロジェクター: 'projector', 'プロジェクター 2': 'projector2', 'プロジェクター 3': 'projector3', '分配器 VSP4': 'vsp', entrancer: 'kp' };
 /** しまう機材に挿さっているケーブルを抜く（タップなら、そこに挿した電源も） */
 function unplugDevice(device) {
   for (const c of cables) {
@@ -1562,7 +1622,7 @@ function unplugDevice(device) {
 function unpackAll() {
   loading = false; moving = null; closeCase();
   for (const i of items) if (i.packed) takeOut(i);
-  stowProjector(false);
+  projectors.forEach((p) => stowProjector(p, p.extra));
   tap.visible = cord.visible = cord2.visible = true;
   resetPlaces();
 }
@@ -1577,7 +1637,7 @@ function startLoadIn() {
   binder.state.open = false;
   loading = true;
   items.forEach(stow); cord.visible = cord2.visible = false;
-  stowProjector(true);
+  projectors.forEach((p) => stowProjector(p, true));
   setView('load');
   openCase();
   say('下の棚から机へドラッグして出す');
@@ -1587,11 +1647,11 @@ function startLoadIn() {
 // まだ出していない機材が絵で並ぶ。机へドラッグすると出て、机から棚へドラッグするとしまう
 const caseEntries = () => [
   ...items.map((item) => ({ name: item.name, item, inside: !!item.packed })),
-  { name: 'プロジェクター', inside: !pj.visible },
+  ...projectors.map((p) => ({ name: p.name, projector: p, inside: !p.root.visible })),
 ];
 const pictures = new Map();
 function pictureOf(c) {
-  if (!pictures.has(c.name)) { pictures.set(c.name, thumbnail(renderer, scene.environment, c.item?.root ?? pj)); resize(); }
+  if (!pictures.has(c.name)) { pictures.set(c.name, thumbnail(renderer, scene.environment, c.item?.root ?? c.projector.root)); resize(); }
   return pictures.get(c.name);
 }
 function renderCase() {
@@ -1612,6 +1672,7 @@ shelfTray.querySelector('.tools').onclick = (e) => {
   const d = e.target.dataset;
   if (d.load) { startLoadIn(); return; }
   if (d.wire === 'clear') { unplugAll(); return; }
+  if (d.add) { addProjectors(); renderCase(); checkDone(); return; }
   if (d.place === 'reset') unpackAll();
   else if (d.wire) applyExample(d.wire);
   else return;
@@ -1619,12 +1680,12 @@ shelfTray.querySelector('.tools').onclick = (e) => {
   openCase(); // 全部出すと棚は閉じるので、開き直す
 };
 function checkDone() {
-  if (!loading || caseEntries().some((c) => c.inside && !c.item?.prop)) return;
+  if (!loading || caseEntries().some((c) => c.inside && !c.item?.prop && !c.item?.extra && !c.projector?.extra)) return;
   loading = false; closeCase(); say('全部出しました。次は配線'); setView('mixer');
 }
 /** 出す。机に置くものは指（ポインタ）に付いてくるので、離した所に置く */
 function fromCase(c) {
-  if (c.name === 'プロジェクター') { stowProjector(false); say('プロジェクターをスタンドに載せた'); renderCase(); checkDone(); return; }
+  if (c.projector) { stowProjector(c.projector, false); say(`${c.name}をスタンドに載せた`); renderCase(); checkDone(); return; }
   const { item } = c;
   takeOut(item);
   if (cordOf(item.root)) cordOf(item.root).visible = true;
@@ -1635,7 +1696,7 @@ function fromCase(c) {
 /** しまう */
 function intoCase(c) {
   unplugDevice(DEVICE[c.name]);
-  if (c.name === 'プロジェクター') stowProjector(true);
+  if (c.projector) stowProjector(c.projector, true);
   else {
     if (c.item === standItem && mounted(laptopItem)) moveItem(laptopItem, { ...where(laptopItem), on: false });
     if (c.item.root === binder.root) binder.state.open = false;
@@ -1738,7 +1799,8 @@ function moveHeld(e) {
   const ok = (p) => canPlug(cables, cable.ends[i], p) && reaches(cable, i, p);
   held.snap = nearestPort(e, touchy ? 56 : 40, ok);
   // プロジェクターは机から離れていて端子が小さく見えるので、本体に重ねても挿せる
-  if (!held.snap && pj.visible && ray.intersectObject(pj, true).length) held.snap = [...ports.values()].find((p) => p.device === 'projector' && ok(p)) ?? null;
+  const aimed = held.snap ? null : onProjector();
+  if (aimed) held.snap = [...ports.values()].find((p) => p.device === aimed.device && ok(p)) ?? null;
   showTip(e, held.snap?.name ?? PLUG_NAME[cable.ends[i].connector]);
 }
 
@@ -1818,7 +1880,8 @@ addEventListener('pointerdown', (e) => {
       moving = { item, from: where(item), dx: item.root.position.x - hit.x, dz: item.root.position.z - hit.z };
       return;
     }
-    if (!onPlug && pj.visible && ray.intersectObject(pj, true).length) { controls.enabled = false; fly = null; pjPull = true; showTip(e, '棚へドラッグでしまう'); return; }
+    const aimed = onPlug ? null : onProjector();
+    if (aimed) { controls.enabled = false; fly = null; pjPull = aimed; showTip(e, '棚へドラッグでしまう'); return; }
     if (!item) { chosen = null; showMark(); }
   }
   const plug = nearestPlug(e);
@@ -2002,7 +2065,7 @@ function release(e) {
     else settle(done.item, done.from);
     showMark();
   }
-  if (pjPull) { pjPull = false; if (overShelf(e)) intoCase({ name: 'プロジェクター' }); }
+  if (pjPull) { const p = pjPull; pjPull = false; if (overShelf(e)) intoCase({ name: p.name, projector: p }); }
   if (padDown) { padDown = false; kpx.lift(kp, now); }
   if (screenHold?.hold) act(soft, screenHold.act, false);
   screenHold = null;
@@ -2074,7 +2137,7 @@ if (import.meta.env.DEV) {
 
 // 機材だけに使用感を付ける（机や部屋には付けない）
 // 書画カメラは本体だけ。並べる小物はきれいなままにする
-const gear = [...items.map((i) => (i.root === ocGroup ? ocm.body : i.root)), pj, suitcase];
+const gear = [...items.map((i) => (i.root === ocGroup ? ocm.body : i.root)), ...projectors.map((p) => p.root), suitcase];
 gear.forEach(addWear);
 
 // 本番（暗い）のときだけ、画面やランプの光をにじませる
@@ -2127,7 +2190,7 @@ renderer.setAnimationLoop((time) => {
     drawVideo(t);
     updateEntrancer(t);
     dvjs.forEach((u) => updateDvj(u, t));
-    projectorTex.needsUpdate = monitorTex.needsUpdate = pcScreenTex.needsUpdate = true; srcTex.forEach((s) => { s.needsUpdate = true; });
+    projectors.forEach((p) => { p.tex.needsUpdate = true; }); monitorTex.needsUpdate = pcScreenTex.needsUpdate = true; srcTex.forEach((s) => { s.needsUpdate = true; });
   }
   updatePanel(t);
   players.forEach((d, i) => {
@@ -2148,14 +2211,18 @@ renderer.setAnimationLoop((time) => {
     turnBar.style.left = `${THREE.MathUtils.clamp(at.x - 62, 8, innerWidth - 132)}px`;
     turnBar.style.top = `${THREE.MathUtils.clamp(at.y - 56, 8, innerHeight - 200)}px`;
   }
-  [[mixLed, 'mixer'], [monLed, 'monitor'], [pjLed, 'projector']].forEach(([l, d]) => l.material.color.set(powered(d) ? '#5dff7a' : '#444'));
-  glass.material.color.set(powered('projector') ? '#cfe4ff' : '#2a3038');
+  [[mixLed, 'mixer'], [monLed, 'monitor'], ...projectors.map((p) => [p.lamp, p.device])].forEach(([l, d]) => l.material.color.set(powered(d) ? '#5dff7a' : '#444'));
   if (fly) {
     camera.position.lerp(fly.pos, 0.12); controls.target.lerp(fly.target, 0.12);
     if (camera.position.distanceTo(fly.pos) < 0.01) fly = null;
   }
   controls.update();
-  beam.visible = beam.userData.dark && powered('projector');
+  for (const p of projectors) {
+    const on = p.root.visible && powered(p.device);
+    p.glass.material.color.set(on ? '#cfe4ff' : '#2a3038');
+    p.beam.visible = p.beam.userData.dark && on;
+  }
+  vspm.lamp.material.color.set(powered('vsp') ? '#5dff7a' : '#1d3a26');
   platters.forEach((p, i) => { p.rotation.y = -t * 3.5 - i; });
   // 浮かせたバインダーと、スタンドに載せたPCは机に接していない
   shadows.get(items.find((i) => i.root === binder.root)).visible = lift < 0.05;

@@ -33,7 +33,7 @@
   #shelf ul{list-style:none;display:flex;gap:6px;margin:6px 0 0;padding:0;overflow-x:auto;min-height:88px;scrollbar-width:thin}
   #shelf li{flex:none;width:92px;text-align:center;font-size:11px;cursor:grab;touch-action:pan-x}
   #shelf img{display:block;width:92px;height:69px;border-radius:5px;pointer-events:none}
-  body.shelf-open #toast{bottom:238px}
+  body.shelf-open #toast{bottom:auto;top:56px}
   /* スマホ: 下のボタンは横に流し、状態の一覧は右上のボタンで出す */
   @media (max-width:720px),(max-height:500px){
     #bar{left:0;right:0;bottom:env(safe-area-inset-bottom);padding:8px;overflow-x:auto;pointer-events:auto;scrollbar-width:none}
@@ -42,7 +42,6 @@
     #help{left:calc(8px + env(safe-area-inset-left));right:74px;top:calc(8px + env(safe-area-inset-top));font-size:11px;line-height:1.6}
     #toast{bottom:calc(76px + env(safe-area-inset-bottom));width:max-content;max-width:90%;font-size:13px}
     #shelf{left:6px;right:6px;bottom:calc(62px + env(safe-area-inset-bottom))}
-    body.shelf-open #toast{bottom:calc(260px + env(safe-area-inset-bottom))}
   }
 </style>
 </head>
@@ -51,7 +50,7 @@
 <div id="turn" hidden><button data-turn="1" aria-label="左へ回す">⟲</button><button data-turn="-1" aria-label="右へ回す">⟳</button></div>
 <div id="tip"></div>
 <div id="toast"></div>
-<aside id="shelf" hidden><header><h2></h2><button aria-label="閉じる">✕</button></header><ul></ul><div class="tools"><button data-load="in">搬入から始める</button><button data-place="reset">元の配置</button><button data-wire="clear">全部抜く</button><span>お手本</span><button data-wire="dvd">DVD2台</button><button data-wire="dvj">DVJ2台</button><button data-wire="full">フルセット</button></div></aside>
+<aside id="shelf" hidden><header><h2></h2><button aria-label="閉じる">✕</button></header><ul></ul><div class="tools"><button data-load="in">搬入から始める</button><button data-place="reset">元の配置</button><button data-wire="clear">全部抜く</button><span>プリセット</span><button data-wire="dvd">DVD2台</button><button data-wire="dvj">DVJ2台</button><button data-wire="full">フルセット</button><button data-add="projectors">プロジェクター3台</button></div></aside>
 <div id="bar">
   
   <button data-mode="place">機材の移動・出し入れ</button>
