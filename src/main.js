@@ -540,7 +540,6 @@ function insert(u, id) {
   if (!moveDisc(shelf, id, u.id)) { say('もうディスクが入っている'); return; }
   players[u.deck].door.rotation.x = -1.9; // 手前に出た位置から滑り込む
   deckState[u.deck] = 'loading'; closedAt[u.deck] = now; dvjx.load(u.dvj);
-  click(500);
 }
 function carry() {
   const { mesh } = carried;
@@ -565,7 +564,7 @@ function dropDisc(e) {
   }).sort((a, b) => a.d - b.d)[0];
   if (onto && !(POCKETS.includes(near.place) && near.d <= 1)) near = { place: onto.id, d: 0 }; // 開いたバインダーのポケットが先
   if (near.d > 1) { // どこでもない所で離したら、プレーヤーから外した分はバインダーへ。ほかは元の場所へ
-    if (DECKS.includes(shelf[id])) { returnDisc(shelf, id); click(700); say('ディスクはバインダーに戻った'); }
+    if (DECKS.includes(shelf[id])) { returnDisc(shelf, id); say('ディスクはバインダーに戻った'); }
     return;
   }
   const n = DECKS.indexOf(near.place);
@@ -573,7 +572,6 @@ function dropDisc(e) {
   if (player) { insert(player, id); return; }
   if (n >= 0 && deckState[n] !== 'open') say(`DVD ${n + 1} の蓋が開いていない`);
   else if (!moveDisc(shelf, id, near.place)) say('もうディスクが入っている');
-  else click(700);
 }
 
 // ---------- プレビューモニター（8型 4:3） ----------
@@ -1230,14 +1228,6 @@ function applyExample(key) {
 }
 
 // ---------- 音 ----------
-let audio;
-function click(freq = 900) {
-  audio ??= new AudioContext();
-  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
-  o.type = 'square'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq / 4, t + 0.05);
-  g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
-  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.07);
-}
 
 // ---------- 照明 ----------
 const hemi = new THREE.HemisphereLight('#ffffff', '#554433', 1);
@@ -1472,7 +1462,7 @@ function moveItem(item, { x, z, ry = item.root.rotation.y, on = item.on }) {
 /** 置けない場所なら、動かす前に戻す */
 function settle(item, from) {
   const reason = blocked(item) ? 'ほかの機材と重なる' : tooFar() ? 'ケーブルが届かない' : null;
-  if (reason) { say(reason); moveItem(item, from); } else click(700);
+  if (reason) { say(reason); moveItem(item, from); }
 }
 const where = (item) => ({ x: item.root.position.x, z: item.root.position.z, ry: item.root.rotation.y, on: item.on });
 /** つかんでいる機材をポインタの位置へ。PCはスタンドの近くで上に載る */
@@ -1634,7 +1624,6 @@ function checkDone() {
 }
 /** 出す。机に置くものは指（ポインタ）に付いてくるので、離した所に置く */
 function fromCase(c) {
-  click(600);
   if (c.name === 'プロジェクター') { stowProjector(false); say('プロジェクターをスタンドに載せた'); renderCase(); checkDone(); return; }
   const { item } = c;
   takeOut(item);
@@ -1645,7 +1634,6 @@ function fromCase(c) {
 }
 /** しまう */
 function intoCase(c) {
-  click(400);
   unplugDevice(DEVICE[c.name]);
   if (c.name === 'プロジェクター') stowProjector(true);
   else {
@@ -1672,7 +1660,7 @@ function putDown(done) {
   const onDesk = ray.ray.intersectPlane(deskPlane, hit) && hit.x > DESK.x0 - 1 && hit.x < DESK.x1 + 1 && hit.z > DESK.z0 - 1 && hit.z < DESK.z1 + 0.6;
   const reason = !onDesk && !mounted(item) ? '机の上で離すと置ける' : blocked(item) ? 'ほかの機材と重なる' : null;
   if (reason) { say(reason); moving = done; putBack(); return; }
-  click(700); chosen = item; showMark(); // そのまま ⟲ ⟳ で向きを直せる
+  chosen = item; showMark(); // そのまま ⟲ ⟳ で向きを直せる
   checkDone();
 }
 const overShelf = (e) => !shelfTray.hidden && e.clientY >= shelfTray.getBoundingClientRect().top;
@@ -1812,21 +1800,21 @@ addEventListener('pointerdown', (e) => {
   lastPointer = e;
   aim(e);
   if (e.pointerType === 'touch') { if (doubleTap(e)) doubleAt(e); touchName(e); }
-  if (onSuitcase() && !nearestPlug(e)) { controls.enabled = false; fly = null; click(500); (placing ? closeCase : openCase)(); return; }
+  if (onSuitcase() && !nearestPlug(e)) { controls.enabled = false; fly = null; (placing ? closeCase : openCase)(); return; }
   if (!placing && binder.state.open && overBinder()) {
     controls.enabled = false;
     let mesh = ray.intersectObjects(takable())[0]?.object;
     while (mesh && !mesh.userData.id) mesh = mesh.parent;
-    if (mesh) { fly = null; carried = { mesh }; click(600); carry(); return; }
+    if (mesh) { fly = null; carried = { mesh }; carry(); return; }
     const page = binder.action(ray);
-    if (page) { click(800); page.run(); }
+    if (page) { page.run(); }
     return;
   }
   if (placing) { // 棚を開いている間: 機材はつかんで動かす。端子の上ならケーブルが先
     const item = itemAt(), onPlug = nearestPlug(e, touchy ? 24 : 18);
     if (!onPlug && item && ray.ray.intersectPlane(deskPlane, hit)) {
       chosen = item; showMark();
-      controls.enabled = false; fly = null; click(500);
+      controls.enabled = false; fly = null;
       moving = { item, from: where(item), dx: item.root.position.x - hit.x, dz: item.root.position.z - hit.z };
       return;
     }
@@ -1837,7 +1825,6 @@ addEventListener('pointerdown', (e) => {
   if (plug) {
     controls.enabled = false; fly = null;
     const end = plug.cable.ends[plug.i];
-    if (end.port) click(500);
     held = { ...plug, pos: endPose(plug.cable, plug.i).pos.clone(), snap: null, from: { x: e.clientX, y: e.clientY }, onCase: onSuitcase() };
     end.port = null;
     moveHeld(e);
@@ -1846,7 +1833,7 @@ addEventListener('pointerdown', (e) => {
   const thing = ocPick();
   if (thing) {
     const p = ocPoint();
-    controls.enabled = false; fly = null; click(1600);
+    controls.enabled = false; fly = null;
     ocDrag = { it: thing, dx: thing.x - p.x, dy: thing.y - p.y };
     doc.move(ocStage, thing, thing.x, thing.y);
     return;
@@ -1856,7 +1843,7 @@ addEventListener('pointerdown', (e) => {
   if (slid) { controls.enabled = false; fly = null; dvjHand = { u: slid, slider: true }; return; }
   const jog = !hitPart([...buttons, ...knobs]) && onJog();
   if (jog) {
-    controls.enabled = false; fly = null; click(300);
+    controls.enabled = false; fly = null;
     const { u, p } = jog;
     dvjHand = { u, angle: Math.atan2(p.z - JOG.z, p.x - JOG.x) };
     u.dvj.touch = u.dvj.vinyl && Math.hypot(p.x - JOG.x, p.z - JOG.z) <= JOG.inner;
@@ -1867,7 +1854,6 @@ addEventListener('pointerdown', (e) => {
     controls.enabled = false;
     const a = onScreen.area;
     if (!a || !powered('laptop')) return;
-    click(1100);
     if (a.slider) { screenHold = a; act(soft, 'fader', (onScreen.x - a.x) / a.w); }
     else {
       act(soft, a.act, a.hold ? true : a.act === 'tap' ? now : a.arg);
@@ -1896,18 +1882,17 @@ addEventListener('pointerdown', (e) => {
   if (players.some((p) => p.door === b) && ray.intersectObjects(takable()).length) b = undefined;
   const page = !b && binder.action(ray);
   if (page && !ray.intersectObjects(takable()).length) {
-    controls.enabled = false; click(800); page.run();
+    controls.enabled = false; page.run();
     return;
   }
   if (!b) {
     const held = ray.intersectObjects(takable())[0]?.object;
     let mesh = held;
     while (mesh && !mesh.userData.id) mesh = mesh.parent;
-    if (mesh) { controls.enabled = false; fly = null; carried = { mesh }; click(600); carry(); }
+    if (mesh) { controls.enabled = false; fly = null; carried = { mesh }; carry(); }
     return;
   }
   controls.enabled = false;
-  click(1400);
   b.position.y -= 0.05;
   pressed = b;
   b.userData.press?.();
@@ -2030,9 +2015,9 @@ function release(e) {
   const { cable, i, snap } = held, end = cable.ends[i];
   // スーツケースはプラグだらけなので、指で軽くたたいたら（動かさなければ）ふたの中身を開く
   if (e.pointerType === 'touch' && held.onCase && Math.hypot(e.clientX - held.from.x, e.clientY - held.from.y) < 10) {
-    tidy(cable); held = null; showTip(e, null); click(500); (placing ? closeCase : openCase)(); return;
+    tidy(cable); held = null; showTip(e, null); (placing ? closeCase : openCase)(); return;
   }
-  if (snap) { end.port = snap.id; click(900); }
+  if (snap) { end.port = snap.id; }
   else {
     const near = nearestPort(e, 30);
     // 端子の上で失敗したら元の置き場所へ戻す。端子の下に落とすと、挿さっているように見える
