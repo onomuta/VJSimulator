@@ -1321,6 +1321,17 @@ function moveByKeys(dt) {
   camera.position.copy(controls.target).add(offset);
 }
 
+// トラックパッドやホイールの横スクロールでも左右に動く。OrbitControlsより先に受けて、ズームさせない
+addEventListener('wheel', (e) => {
+  if (e.target !== renderer.domElement || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  e.preventDefault(); e.stopPropagation(); // ブラウザの「戻る」も止める
+  fly = null;
+  const pixels = e.deltaX * (e.deltaMode === 1 ? 16 : 1); // 行単位で送るマウスがある
+  const perPixel = 2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / innerHeight;
+  const dir = Math.sign(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).x) || 1;
+  slide(dir * pixels * perPixel);
+}, { capture: true, passive: false });
+
 // ---------- PCスタンド ----------
 // 幅235、脚303、腕255mm。高さは235・265・295・315・345mmの5段で、横のノブで変える
 const STAND_H = [235, 265, 295, 315, 345];
@@ -1791,8 +1802,6 @@ turnBar.onclick = (e) => {
   const d = e.target.dataset;
   if (d.turn) turnChosen(Number(d.turn));
 };
-const statusButton = document.getElementById('info');
-statusButton.onclick = () => statusButton.classList.toggle('on', document.body.classList.toggle('show-status'));
 if (touchy) {
   document.body.classList.add('touchy');
 }
@@ -2043,19 +2052,6 @@ addEventListener('pointercancel', release);
 addEventListener('blur', () => { if (lastPointer) release(lastPointer); });
 let lastPointer = null;
 
-function updateStatus() {
-  const line = (name, device, input) => {
-    const on = powered(device);
-    const text = !on ? (device === 'mixer' && isPowered(cables, ports, device) ? 'スイッチが切れている' : '電源がない') : !input ? '電源オン' : signalAt(input, false) ? '映っている' : '信号がない';
-    return `<div class="${on && (!input || signalAt(input, false)) ? 'ok' : ''}">${name}: ${text}</div>`;
-  };
-  const html = line('プロジェクター', 'projector', 'projector.in') + line('モニター', 'monitor', 'monitor.in') + line('ミキサー', 'mixer') + line('entrancer', 'kp', kp.video === 1 ? 'kp.in' : 'kp.in2') + line('書画カメラ', 'oc') + line('P-10', 'p10') + dvjs.map((u) => line(u.name, u.id)).join('')
-    + `<div class="${converting(cables, ports) ? 'ok' : ''}">PCの映像: ${converting(cables, ports) ? '変換している' : !powered('laptop') ? 'PCに電源がない' : !powered('conv') ? '変換器に電源がない' : 'VGAがつながっていない'}</div>`
-    + `<div class="${linked() ? 'ok' : ''}">コンソール: ${linked() ? '接続中' : '未接続'}</div>`
-    + (loading ? `<div>搬入: 残り ${caseEntries().filter((c) => c.inside && !c.item?.prop).length} 点</div>` : '');
-  const el = document.getElementById('status');
-  if (el.dataset.html !== html) { el.innerHTML = el.dataset.html = html; }
-}
 function updateRings() {
   for (const [id, ring] of rings) {
     const p = ports.get(id);
@@ -2144,7 +2140,6 @@ renderer.setAnimationLoop((time) => {
     videoAt = t;
     updateDocumentCamera();
     drawVideo(t);
-    updateStatus();
     updateEntrancer(t);
     dvjs.forEach((u) => updateDvj(u, t));
     projectorTex.needsUpdate = monitorTex.needsUpdate = pcScreenTex.needsUpdate = true; srcTex.forEach((s) => { s.needsUpdate = true; });

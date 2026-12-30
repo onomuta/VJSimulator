@@ -10,7 +10,6 @@
   canvas{display:block;touch-action:none}
   body{position:fixed;inset:0;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%}
   button{touch-action:manipulation}
-  #info{display:none;position:fixed;right:calc(8px + env(safe-area-inset-right));top:calc(8px + env(safe-area-inset-top))}
   #turn{position:fixed;display:flex;gap:6px}
   #turn[hidden]{display:none}
   #turn button{min-width:56px;min-height:48px;font-size:20px}
@@ -20,8 +19,6 @@
   /* 下のボタンは1段に収める。狭い画面では字と余白を詰める */
   #bar button{pointer-events:auto;white-space:nowrap;font-size:clamp(9px,1.2vw,13px);padding:9px clamp(3px,.8vw,13px)}
   #help{position:fixed;left:12px;top:12px;color:#fff;font-size:12px;background:#0008;padding:6px 10px;border-radius:4px}
-  #status{position:fixed;left:12px;top:48px;color:#ddd;font-size:12px;line-height:1.7;background:#000a;padding:6px 10px;border-radius:4px;pointer-events:none}
-  #status .ok{color:#7dff9d}
   #tip,#toast{position:fixed;display:none;pointer-events:none;color:#111;background:#fff;font-size:12px;font-weight:700;padding:5px 9px;border-radius:4px;box-shadow:0 2px 8px #0006}
   #toast{left:50%;bottom:120px;transform:translateX(-50%);background:#f2c500;font-size:14px}
   #shelf{position:fixed;left:12px;right:12px;bottom:58px;color:#ddd;background:#141418e6;border:1px solid #555;border-radius:8px;padding:6px 8px}
@@ -42,11 +39,7 @@
     #bar{left:0;right:0;bottom:env(safe-area-inset-bottom);padding:8px;overflow-x:auto;pointer-events:auto;scrollbar-width:none}
     #bar::-webkit-scrollbar{display:none}
     #bar button{flex:none;font-size:13px;padding:12px 12px}
-    #info{display:block}
     #help{left:calc(8px + env(safe-area-inset-left));right:74px;top:calc(8px + env(safe-area-inset-top));font-size:11px;line-height:1.6}
-    #status{display:none;left:calc(8px + env(safe-area-inset-left));top:calc(52px + env(safe-area-inset-top));font-size:11px;line-height:1.6}
-    body.show-status #status{display:block}
-    body.show-status #help{display:none}
     #toast{bottom:calc(76px + env(safe-area-inset-bottom));width:max-content;max-width:90%;font-size:13px}
     #shelf{left:6px;right:6px;bottom:calc(62px + env(safe-area-inset-bottom))}
     body.shelf-open #toast{bottom:calc(260px + env(safe-area-inset-bottom))}
@@ -54,9 +47,7 @@
 </style>
 </head>
 <body>
-<div id="help">W・S（↑↓）でズーム ／ A・D（←→）で左右に移動</div>
-<button id="info">状態</button>
-<div id="status"></div>
+<div id="help">W・S（↑↓）でズーム ／ A・D（←→）か横スクロールで左右に移動</div>
 <div id="turn" hidden><button data-turn="1" aria-label="左へ回す">⟲</button><button data-turn="-1" aria-label="右へ回す">⟳</button></div>
 <div id="tip"></div>
 <div id="toast"></div>
