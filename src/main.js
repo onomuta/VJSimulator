@@ -1662,7 +1662,7 @@ function resize() {
 }
 addEventListener('resize', resize);
 resize();
-setLight('day'); setView('mixer');
+wireExample(); setLight('night'); setView('mixer'); // 開いたら、配線済みの本番から始まる
 camera.position.copy(VIEWS.mixer.pos); controls.target.copy(VIEWS.mixer.target);
 
 let lastT = 0;
