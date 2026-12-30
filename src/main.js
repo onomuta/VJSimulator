@@ -433,7 +433,7 @@ function updatePanel(t) {
 // 端子は実機どおり右側面。裏の視点から見えないときは「DVDの端子」で寄る
 const { W: DW, D: DD, H: DH } = dvdLayout;
 async function dvd(x, ry, n) {
-  const g = group(x, 0, 0.9, ry);
+  const g = group(x, 0, 0.4, ry);
   const model = await loadDvd();
   g.add(model.root);
   g.updateWorldMatrix(true, true);
@@ -1382,7 +1382,7 @@ buildStand();
 // ---------- 配置を変える ----------
 // このモードの間は、机の上の機材をつかんで置き直せる。Q・E で向きを変える
 // 飾り（飲み物と黒ガムテープ）。[名前, 形, 半径, x, z, 種類]。テープを先に並べる
-const props = [['黒ガムテープ', gaffaTape, 70, 3.1, 2.8, 'tape'], ['ハイネケン', heineken, 33, 3.1, 2.8, 'drink'], ['レッドブル', redbull, 27, -2.8, 2.8, 'drink'], ['ウーロンハイ', oolongHigh, 40, 5, 2.8, 'drink']]
+const props = [['黒ガムテープ', gaffaTape, 70, 4.25, 2.85, 'tape'], ['ハイネケン', heineken, 33, 4.25, 2.85, 'drink'], ['レッドブル', redbull, 27, -2.8, 2.8, 'drink'], ['ウーロンハイ', oolongHigh, 40, 6.1, 2.85, 'drink']]
   .map(([name, build, r, x, z, prop]) => { const root = group(x, 0, z); root.add(build()); return { name, root, w: 2 * r * MM, d: 2 * r * MM, prop }; });
 const items = [
   { name: 'ミキサー', root: mixer, w: 225 * MM, d: 295 * MM },
