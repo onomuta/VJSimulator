@@ -1120,14 +1120,14 @@ function makePlug(connector) {
   if (connector === 'usbb') { box(g, 0.18, 0.18, 0.32, std('#cfc7b4', 0.5), 0, 0, 0.18, 0.04); box(g, 0.12, 0.12, 0.12, M.chrome, 0, 0, -0.04, 0.02); }
   scene.add(g); return g;
 }
-const LOOK = { video: ['#17181a', 0.04, 36], power: ['#17181a', 0.05, 38], vga: ['#3a4a8a', 0.07, 24], usb: ['#cfc7b4', 0.035, 24] };
+const LOOK = { video: ['#17181a', 0.04], power: ['#17181a', 0.05], vga: ['#3a4a8a', 0.07], usb: ['#cfc7b4', 0.035] };
 function addCable(type, a, b, slot) {
-  const [color, r, max] = LOOK[type];
+  const [color, r] = LOOK[type];
   const x = -6.6 + slot * 0.42; // 全部がスーツケースの幅に収まる間隔
   const rest = [V(x - 0.35, -0.25, 4.85), V(x + 0.35, -0.25, 6.0)]; // 使っていないときはスーツケースの中
   const ends = [a, b].map((connector, i) => ({ connector, port: null, rest: rest[i].clone(), home: rest[i], mesh: makePlug(connector) }));
   const mesh = add(scene, new THREE.BufferGeometry(), std(color, 0.45));
-  cables.push({ type, r, max, ends, mesh, key: '', slot: cables.length });
+  cables.push({ type, r, ends, mesh, key: '', slot: cables.length });
 }
 [0, 1].forEach((i) => addCable('video', 'rca', 'rca', i));
 [2, 3, 4].forEach((i) => addCable('video', 'rca', 'rca', i));
@@ -1200,10 +1200,6 @@ const rings = new Map([...ports.values()].map((p) => {
   m.position.copy(p.pos); m.lookAt(p.pos.clone().add(p.dir)); m.visible = false; scene.add(m);
   return [p.id, m];
 }));
-const reaches = (cable, i, port) => {
-  const other = cable.ends[1 - i];
-  return port.pos.distanceTo(ports.get(other.port)?.pos ?? port.pos) <= cable.max;
-};
 
 /** どこにも挿さっていないケーブルは、スーツケースに戻る */
 function tidy(cable) {
@@ -1472,10 +1468,6 @@ const mounted = (item) => item === laptopItem && item.on && !item.packed;
 const apart = (a, b) => Math.hypot(a.root.position.x - b.root.position.x, a.root.position.z - b.root.position.z);
 const nested = (a, b) => ((a.prop === 'tape' && b.prop === 'drink') || (a.prop === 'drink' && b.prop === 'tape')) && apart(a, b) < 0.05;
 const blocked = (item) => !mounted(item) && items.some((other) => other !== item && !other.packed && !mounted(other) && !nested(item, other) && overlaps(footprint(item), footprint(other)));
-const tooFar = () => cables.some((c) => {
-  const [a, b] = c.ends.map((e) => ports.get(e.port));
-  return a && b && a.pos.distanceTo(b.pos) > c.max;
-});
 function showMark() {
   mark2d.visible = (placing || !!moving) && !!chosen && !chosen.packed;
   if (!mark2d.visible) return;
@@ -1521,7 +1513,7 @@ function moveItem(item, { x, z, ry = item.root.rotation.y, on = item.on }) {
 }
 /** 置けない場所なら、動かす前に戻す */
 function settle(item, from) {
-  const reason = blocked(item) ? 'ほかの機材と重なる' : tooFar() ? 'ケーブルが届かない' : null;
+  const reason = blocked(item) ? 'ほかの機材と重なる' : null;
   if (reason) { say(reason); moveItem(item, from); }
 }
 const where = (item) => ({ x: item.root.position.x, z: item.root.position.z, ry: item.root.rotation.y, on: item.on });
@@ -1796,7 +1788,7 @@ function moveHeld(e) {
   aim(e);
   const { cable, i } = held;
   if (ray.ray.intersectPlane(dragPlane, hit)) held.pos.copy(hit).clamp(V(DESK.x0, 0.6, DESK.z0), V(DESK.x1, 0.6, DESK.z1));
-  const ok = (p) => canPlug(cables, cable.ends[i], p) && reaches(cable, i, p);
+  const ok = (p) => canPlug(cables, cable.ends[i], p);
   held.snap = nearestPort(e, touchy ? 56 : 40, ok);
   // プロジェクターは机から離れていて端子が小さく見えるので、本体に重ねても挿せる
   const aimed = held.snap ? null : onProjector();
@@ -2084,7 +2076,7 @@ function release(e) {
   else {
     const near = nearestPort(e, 30);
     // 端子の上で失敗したら元の置き場所へ戻す。端子の下に落とすと、挿さっているように見える
-    if (near) say(near.connector !== end.connector ? '形が合わない' : !canPlug(cables, end, near) ? 'ふさがっている' : 'ケーブルが届かない');
+    if (near) say(near.connector !== end.connector ? '形が合わない' : 'ふさがっている');
     else {
       aim(e);
       if (ray.ray.intersectPlane(deskPlane, hit)) end.rest.copy(hit).clamp(V(DESK.x0, 0.1, DESK.z0), V(DESK.x1, 0.1, DESK.z1));
@@ -2105,7 +2097,6 @@ function updateRings() {
     const p = ports.get(id);
     ring.visible = !!held && facing(p) && canPlug(cables, held.cable.ends[held.i], p);
     if (!ring.visible) continue;
-    ring.material.color.set(reaches(held.cable, held.i, p) ? '#3dff7a' : '#ff4a3d');
     ring.scale.setScalar(held.snap === p ? 1.35 : 1);
   }
 }
