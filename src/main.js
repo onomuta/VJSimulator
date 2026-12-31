@@ -1770,9 +1770,19 @@ function nearestPlug(e, radius = touchy ? 36 : 28) {
     if (port && !facing(port)) return; // 裏側の端子は回り込まないと触れない
     const { pos, dir } = endPose(cable, i);
     const x = dist(pos.clone().addScaledVector(dir, 0.12), e);
-    if (x < d) { d = x; best = { cable, i }; }
+    if (x < d) { d = x; best = { cable, i, d: x }; }
   });
   return best;
+}
+/** 指している所に、操作できる部品があるか */
+const onControl = () => !!(hitPart([...buttons, ...knobs]) || ray.intersectObject(tbar, true).length || ray.intersectObject(slider, true).length
+  || dvjs.some((u) => powered(u.id) && ray.intersectObject(u.m.slider, true).length) || onJog() || padAt() || screenHit()
+  || ocPick() || ray.intersectObjects(takable()).length);
+/** 触って抜くプラグ。ボタンやつまみの上では、プラグそのものを指したときだけ（近いだけでは抜かない）。呼ぶ前に aim する */
+function plugUnder(e) {
+  const plug = nearestPlug(e);
+  if (!plug || plug.d < 8 || !onControl()) return plug;
+  return ray.intersectObject(plug.cable.ends[plug.i].mesh, true).length ? plug : null;
 }
 function showTip(e, text) {
   tip.style.display = text ? 'block' : 'none';
@@ -1817,7 +1827,7 @@ function doubleTap(e) {
 }
 /** 触った部品の名前を出す（マウスの重ね表示のかわり） */
 function touchName(e) {
-  const plug = nearestPlug(e);
+  const plug = plugUnder(e);
   const part = plug ? undefined : hitPart([...buttons, ...knobs]);
   showTip(e, plug ? PLUG_NAME[plug.cable.ends[plug.i].connector] : part?.userData.tip ?? null);
 }
@@ -1876,7 +1886,7 @@ addEventListener('pointerdown', (e) => {
     if (aimed) { controls.enabled = false; fly = null; pjPull = aimed; showTip(e, '棚へドラッグでしまう'); return; }
     if (!item) { chosen = null; showMark(); }
   }
-  const plug = nearestPlug(e);
+  const plug = plugUnder(e);
   if (plug) {
     controls.enabled = false; fly = null;
     const end = plug.cable.ends[plug.i];
@@ -2013,8 +2023,8 @@ addEventListener('pointermove', (e) => {
     return;
   }
   if (e.target !== renderer.domElement || e.buttons) { showTip(e, null); return; }
-  const port = nearestPort(e, 22), plug = nearestPlug(e);
   aim(e);
+  const port = nearestPort(e, 22), plug = plugUnder(e);
   const part = hitPart([...buttons, ...knobs])?.userData ?? (padAt() ? { tip: 'entrancer: タッチパッド（なぞる）' } : (ray.intersectObject(slider, true).length ? { tip: 'コンソール: A/B スライダー' } : undefined));
   const onScreen = screenHit();
   if (onScreen?.area && powered('laptop')) {
@@ -2034,7 +2044,7 @@ addEventListener('pointermove', (e) => {
   while (over && !over.userData.id) over = over.parent;
   const page = part || plug || over ? null : binder.action(ray);
   renderer.domElement.style.cursor = plug || over ? 'grab' : part || page ? 'pointer' : '';
-  showTip(e, port?.name ?? (plug ? PLUG_NAME[plug.cable.ends[plug.i].connector] : part?.tip ?? (over ? `ディスク「${DISCS.find((d) => d.id === over.userData.id).title}」` : page?.tip)));
+  showTip(e, (part && !plug ? null : port?.name) ?? (plug ? PLUG_NAME[plug.cable.ends[plug.i].connector] : part?.tip ?? (over ? `ディスク「${DISCS.find((d) => d.id === over.userData.id).title}」` : page?.tip)));
 });
 // 指の2回たたきは自分で数える（iOSの dblclick はあてにしない）
 function doubleAt(e) {
