@@ -1614,6 +1614,11 @@ function unplugDevice(device) {
 function unpackAll() {
   loading = false; moving = null; closeCase();
   for (const i of items) if (i.packed) takeOut(i);
+  // しまう2台目・3台目のケーブルは、両端とも抜いてスーツケースに戻す
+  for (const c of cables) {
+    if (!c.ends.some((e) => projectors.some((p) => p.extra && ports.get(e.port)?.device === p.device))) continue;
+    for (const e of c.ends) { e.port = null; e.rest.copy(e.home); }
+  }
   projectors.forEach((p) => stowProjector(p, p.extra));
   tap.visible = cord.visible = cord2.visible = true;
   resetPlaces();
@@ -1754,7 +1759,9 @@ function aim(e) {
 }
 const screenOf = (v) => { const p = v.clone().project(camera); return { x: (p.x + 1) / 2 * innerWidth, y: (1 - p.y) / 2 * innerHeight }; };
 const dist = (v, e) => { const s = screenOf(v); return Math.hypot(s.x - e.clientX, s.y - e.clientY); };
-const facing = (port) => port.dir.y > 0.9 || port.dir.dot(camera.position.clone().sub(port.pos)) > 0;
+/** しまった機材の端子は、視点を回して下のほうが見えても触れない */
+const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+const facing = (port) => shown(port.owner) && (port.dir.y > 0.9 || port.dir.dot(camera.position.clone().sub(port.pos)) > 0);
 function nearestPort(e, radius, ok = () => true) {
   let best = null, d = radius;
   for (const p of ports.values()) {
